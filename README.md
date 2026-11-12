@@ -181,3 +181,86 @@ moving step.
 7. **Measure.** Tape-measure the closure error (start mark to final position)
    and compare it with the closure error in the log / the PNG in `~/shape_runs`.
    The PNG shows *odometry*, so a gap between PNG and tape is dead-reckoning error.
+
+---
+
+# Arm drawing (MoveIt, `arm/`)
+
+The X3 Plus arm holds a pen and draws the same `shapes/*.yaml` on a small sheet.
+
+| File | Purpose |
+|---|---|
+| `arm/arm_geometry.py` | Pure Python (numpy, no ROS): arm FK, closed-form IK, shape → pen-tip path with pen up/down, timing, workspace scan |
+| `arm/test_arm_geometry.py` | `unittest` tests (`cd arm && python3 -m unittest -v test_arm_geometry`) |
+| `arm/arm_draw.py` | Node: checks the model against MoveIt, collision-checks every state, moves to the start, draws |
+
+**Why not `compute_cartesian_path`.** The arm has 5 joints. A Cartesian path holds the full
+6-D pen pose, and in the sim every sideways (y) move came back 0 % reachable, from every
+start pose tried. The old script also started from the default "up" pose, which is singular,
+so every shape would have been skipped. `arm_geometry` solves its own IK instead. Joint 1
+yaws the arm plane. Joints 2–4 place the tip, and their sum fixes the pen angle. Joint 5
+only rolls the pen about its own axis, so it stays fixed. At start-up `arm_draw.py` checks
+this model against MoveIt's FK (refuses if they differ by more than 1 mm). It also runs every
+planned state through `/check_state_validity`. Moving to the start uses a normal MoveIt plan.
+The drawing is one timed joint trajectory sent to MoveIt's `execute_trajectory` action.
+
+**Surfaces** (`base_footprint` frame: +x forward, +y left, +z up, origin on the floor
+under the robot centre; u/v are "right/up" as seen standing behind the robot):
+
+| `--plane` | Sheet | Pen | Default | Largest square (pen offset 0) |
+|---|---|---|---|---|
+| `wall` (default) | vertical, at x = `--surface` (0.42 m) | horizontal, lifts toward the robot | centre y 0, z 0.23; size 6 cm | ~10 cm |
+| `table` | horizontal, at z = `--surface` (0.04 m) | straight down, lifts up | centre x 0.24, y −0.02; size 3 cm | ~4 cm |
+
+In wall mode the pen yaws with joint 1; a 5-DOF arm cannot keep it square to the wall.
+The tilt is printed (≤ 6° at the defaults). Pen-down table drawing is limited by the
+8 cm upper-arm links.
+
+**Pen offset.** The pen tip is assumed to be at the `arm_link5` origin (about at the
+fingertips). Measure how far your pen sticks out past that and pass `--pen-offset`.
+Then re-run `--scan`, because the reachable area moves.
+
+## Simulation (local master only)
+
+```bash
+source ~/catkin_ws/src/beginner_tutorials/sim_env.sh   # must echo ROS_MASTER_URI=http://localhost:11311
+roslaunch arm_moveit_demo x3plus_moveit_demo.launch sim:=true      # needs ~/yahboomcar_ws sourced
+# second terminal, same source:
+python3 arm/arm_draw.py --scan                       # reachable area for these settings
+python3 arm/arm_draw.py --dry-run                    # plan + collision-check all shapes, PNG/CSV of the plan
+python3 arm/arm_draw.py square heart                 # draw in the sim (RViz shows it)
+python3 arm/arm_draw.py star --plane table --size 0.03
+```
+Options: `--size --center A B --surface --pen-offset --elevation DEG --lift --speed`
+(pen m/s, default 0.02, capped at 0.05), `--joint-speed` (default 0.3 rad/s, capped at 0.5),
+`--out-dir` (default `~/shape_runs`), `--no-plot`. A shape that does not fit is
+**refused** with the first failing point and its reason, never shrunk.
+After each draw, the joints recorded from `/joint_states` are pushed through FK and compared with the plan.
+The result is printed as cross-track max/mean and end gap, and saved as
+`~/shape_runs/<time>_arm_<plane>_<shape>.png` + `_plan.csv`.
+
+### Verified in sim (2026-11-13, fake controllers, defaults)
+- FK equals MoveIt's to 0.000 mm on random poses; IK round-trips 5000/5000 random poses.
+- `--dry-run`: all 9 shapes plan and pass the collision check in both planes.
+- Drew square, circle, star and heart (wall) and star and zigzag (table). Traced vs planned
+  was ≤ 0.05 cm. That only shows the trajectory is followed: the fake controller is perfect.
+- `--size 0.2` is refused (`out of reach`).
+
+### Known VM issue
+`/opt/ros/noetic/lib/python3/dist-packages/moveit_msgs/msg/_RobotTrajectory.py` on this
+VM has been modified (`dpkg -V ros-noetic-moveit-msgs` flags it), so any Python
+`MoveGroupCommander.execute(plan)` crashes with `'RobotTrajectory' object is not subscriptable`.
+That includes Yahboom's `04_cartesian.py`. `arm_draw.py` avoids it, but to fix it for everything:
+`sudo apt install --reinstall ros-noetic-moveit-msgs`.
+
+## Real arm checklist (not done yet)
+1. Sim results above first. Normal terminal (no `sim_env.sh`), robot bringup running, then
+   `roslaunch arm_moveit_demo x3plus_moveit_demo.launch sim:=false` (runs `SimulationToMachine.py`,
+   which forwards the planned joints to the arm).
+2. Mount the pen and measure `--pen-offset`. Fix the sheet at the planned `--surface` distance,
+   then `--scan` and `--dry-run` with those numbers.
+3. First draw with the sheet **removed** (pen in the air) and `--speed 0.01`. `arm_draw.py` asks
+   for `YES` on a non-local master. Keep one hand on the power switch.
+4. Then with the sheet, starting with `--surface` 2–3 mm short of the paper (wall: smaller x)
+   and stepping in until the pen marks. A servo arm has no force control, so pressing past
+   the paper strains the servos.

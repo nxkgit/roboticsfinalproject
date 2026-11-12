@@ -1,0 +1,5 @@
+# shapes/line.yaml — one straight stroke (open path)
+name: line
+start: [0.0, 0.0]
+segments:
+  - {type: line, to: [1.0, 0.0]}
