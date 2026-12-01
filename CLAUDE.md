@@ -12,7 +12,9 @@ Read README.md first: it documents the shape-drawing package (base drives shapes
    speed/accel scaling 0.2, size `S = 0.03` m. Run only in simulation first:
    `roslaunch arm_moveit_demo x3plus_moveit_demo.launch sim:=true`, then `python3 arm/arm_draw.py [shape ...]`.
    It prints the reachable fraction per shape and skips shapes below 95%.
-   Verify the group name and that the script compiles before trusting it.
+   Shape math lives in `arm/arm_shapes.py` (unit tests: `cd arm && python3 -m unittest test_arm_shapes`).
+   `python3 arm/arm_draw.py --dry-run` works without ROS. The script checks the group name exists, caps `--size`
+   at 0.06 m and asks for `YES` before every execution. Still never run against the real arm without asking.
 
 ## Worksheet context (course assignment)
 - Map the lab with gmapping and save as `roboticsLabMap` (.yaml + .pgm) into ~/yahboomcar_ws/src/yahboomcar_nav/maps/.
