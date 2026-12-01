@@ -1,5 +1,7 @@
 # Handoff for Claude Code (started in a Claude desktop session)
 
+**Start with `NEXT_STEPS.md`** for the ordered to-do list for the VM session.
+
 ROS 1 Noetic (Ubuntu 20.04 VM) project for the Yahboom ROSMASTER X3 Plus (CSIS-370 Robotics).
 Read README.md first: it documents the shape-drawing package (base drives shapes, simulated with
 `fake_odom_sim.py`; build/run steps, parameters and safety caps are there). Do not duplicate it here.
