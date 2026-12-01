@@ -3,83 +3,91 @@
 # Run AFTER: roslaunch arm_moveit_demo x3plus_moveit_demo.launch sim:=true
 #
 # Usage:
-#   python3 arm_draw.py                 # draws every shape in turn
-#   python3 arm_draw.py square star     # draws only the ones you name
+#   python3 arm_draw.py --dry-run [shape ...]   # no ROS needed: print waypoint counts and extents
+#   python3 arm_draw.py [--size 0.03] [shape ...]  # plan, then ask for YES before each execution
+#   add --real to allow a run when the sim demo is not what is running (asks for an extra YES)
 # Shapes: circle square triangle star heart line zigzag
-import sys, math, copy
-import rospy, moveit_commander
+import argparse
+import copy
+import sys
 
-S = 0.03  # shape size in metres (half-width). Start small!
+import arm_shapes as sh
 
-
-def circle(n=36):
-    return [(S * math.sin(2 * math.pi * i / n), S * (math.cos(2 * math.pi * i / n) - 1))
-            for i in range(n + 1)]
-
-
-def square():
-    return [(0, 0), (S, 0), (S, S), (-S, S), (-S, -S), (S, -S), (S, 0), (0, 0)]
+GROUP = "arm_group"  # group name from the Yahboom MoveIt page
+MAX_SIZE = 0.06      # hard cap on --size (metres)
 
 
-def triangle():
-    return [(0, 0), (S, 0), (0, S * 1.6), (-S, 0), (0, 0)]
+def parse_args(argv):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("shapes", nargs="*", help="shapes to draw (default: all)")
+    p.add_argument("--size", type=float, default=sh.S, help="shape size in metres (default %(default)s)")
+    p.add_argument("--dry-run", action="store_true", help="only print shape info; do not import ROS")
+    p.add_argument("--real", action="store_true", help="allow driving the real arm (extra confirmation)")
+    args = p.parse_args(argv)
+    bad = [s for s in args.shapes if s not in sh.SHAPES]
+    if bad:
+        p.error("unknown shape(s): %s (choose from %s)" % (", ".join(bad), " ".join(sh.SHAPES)))
+    if not 0 < args.size <= MAX_SIZE:
+        p.error("--size must be in (0, %.2f] m" % MAX_SIZE)
+    args.shapes = args.shapes or list(sh.SHAPES)
+    return args
 
 
-def star():
-    pts = []
-    for k in range(0, 11):  # 5-point star, points on a circle
-        a = math.pi / 2 + k * 4 * math.pi / 5
-        pts.append((S * math.cos(a), S * (math.sin(a) - 1)))
-    return [(0, 0)] + pts[:6] + [(0, 0)]
+def dry_run(args):
+    for name in args.shapes:
+        pts = sh.SHAPES[name](args.size)
+        lo_y, hi_y, lo_z, hi_z = sh.extent(pts)
+        print("%-9s %3d waypoints  y[%+.3f, %+.3f] z[%+.3f, %+.3f] m" % (name, len(pts), lo_y, hi_y, lo_z, hi_z))
 
 
-def heart(n=40):
-    pts = []
-    for i in range(n + 1):
-        t = 2 * math.pi * i / n
-        y = 16 * math.sin(t) ** 3
-        z = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
-        pts.append((y * S / 17.0, (z - 5) * S / 17.0))  # scaled; starts/ends at the top dip
-    return [(0, 0)] + pts + [(0, 0)]
+def confirm(prompt):
+    return input(prompt + " Type YES to continue: ").strip() == "YES"
 
 
-def line():
-    return [(0, 0), (S * 2, 0), (0, 0)]
-
-
-def zigzag():
-    return [(0, 0), (S, S), (S * 2, 0), (S * 3, S), (S * 4, 0), (0, 0)]
-
-
-SHAPES = {"circle": circle, "square": square, "triangle": triangle,
-          "star": star, "heart": heart, "line": line, "zigzag": zigzag}
-
-
-def draw(arm, name, start):
+def draw(arm, rospy, name, start, size):
     waypoints = []
-    for dy, dz in SHAPES[name]():
+    for dy, dz in sh.SHAPES[name](size):
         p = copy.deepcopy(start)
         p.position.y = start.position.y + dy
         p.position.z = start.position.z + dz
         waypoints.append(p)
     plan, fraction = arm.compute_cartesian_path(waypoints, 0.005, 0.0)
     print("%-9s reachable: %3.0f%%" % (name, fraction * 100))
-    if fraction > 0.95:
-        arm.execute(plan, wait=True)
-        rospy.sleep(1.0)
-    else:
-        print("  skipped: not enough of it is reachable. Try a smaller S or a different start pose.")
+    if fraction <= 0.95:
+        print("  skipped: not enough of it is reachable. Try a smaller --size or a different start pose.")
+        return
+    if not confirm("  Execute %s?" % name):
+        print("  skipped by user")
+        return
+    arm.execute(plan, wait=True)
+    rospy.sleep(1.0)
 
 
-if __name__ == "__main__":
+def main(argv):
+    args = parse_args(argv)
+    if args.dry_run:
+        dry_run(args)
+        return 0
+
+    import rospy, moveit_commander  # imported late so --dry-run and the tests work without ROS
     moveit_commander.roscpp_initialize(sys.argv)
     rospy.init_node("arm_draw")
-    arm = moveit_commander.MoveGroupCommander("arm_group")  # group name from Yahboom page
+    robot = moveit_commander.RobotCommander()
+    if GROUP not in robot.get_group_names():
+        print("MoveIt group %r not found. Available: %s" % (GROUP, ", ".join(robot.get_group_names())))
+        return 1
+    if args.real and not confirm("This will move the REAL arm."):
+        return 1
+    arm = moveit_commander.MoveGroupCommander(GROUP)
     arm.set_max_velocity_scaling_factor(0.2)       # slow and safe
     arm.set_max_acceleration_scaling_factor(0.2)
 
-    names = [a for a in rospy.myargv(argv=sys.argv)[1:] if a in SHAPES] or list(SHAPES)
     start = arm.get_current_pose().pose            # every shape starts/ends here
-    for n in names:
-        draw(arm, n, start)
+    for n in args.shapes:
+        draw(arm, rospy, n, start, args.size)
     print("done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
