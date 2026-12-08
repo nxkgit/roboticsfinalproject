@@ -1,0 +1,8 @@
+# shapes/zigzag.yaml — open path, four strokes (does not close)
+name: zigzag
+start: [0.0, 0.0]
+segments:
+  - {type: line, to: [1.0, 1.0]}
+  - {type: line, to: [2.0, 0.0]}
+  - {type: line, to: [3.0, 1.0]}
+  - {type: line, to: [4.0, 0.0]}

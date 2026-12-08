@@ -9,14 +9,13 @@ Read README.md first: it documents the shape-drawing package (base drives shapes
 ## Two separate things in this repo
 1. **Base shape drawing** (existing, `src/`, `shapes/`, `launch/`): mecanum base follows shape YAMLs. Works in sim
    via `launch/draw_shape_sim.launch` (use `source sim_env.sh` for a local ROS master).
-2. **Arm drawing** (new, UNTESTED, `arm/arm_draw.py`): MoveIt Cartesian paths of preset shapes
-   (circle, square, triangle, star, heart, line, zigzag) in the arm tip's y-z plane, group `arm_group`,
-   speed/accel scaling 0.2, size `S = 0.03` m. Run only in simulation first:
-   `roslaunch arm_moveit_demo x3plus_moveit_demo.launch sim:=true`, then `python3 arm/arm_draw.py [shape ...]`.
-   It prints the reachable fraction per shape and skips shapes below 95%.
-   Shape math lives in `arm/arm_shapes.py` (unit tests: `cd arm && python3 -m unittest test_arm_shapes`).
-   `python3 arm/arm_draw.py --dry-run` works without ROS. The script checks the group name exists, caps `--size`
-   at 0.06 m and asks for `YES` before every execution. Still never run against the real arm without asking.
+2. **Arm drawing** (`arm/`, see the README "Arm drawing" section): own closed-form IK for the 5-DOF arm,
+   draws `shapes/*.yaml` on a wall (default) or table sheet via MoveIt, group `arm_group`, frame `base_footprint`,
+   tip link `arm_link5`. MoveIt `compute_cartesian_path` was dropped: 0 % reachable for y moves (5 DOF).
+   Verified in the MoveIt sim only (2026-11-13, re-run 2026-12-09 with a size sweep, default size now 0.03 m on both planes); never run on the real arm. Pen offset and sheet position
+   are unmeasured.
+   Gotcha: this VM's `moveit_msgs/_RobotTrajectory.py` is modified/broken (dpkg -V); Python `execute()`
+   crashes, so arm_draw.py uses the `execute_trajectory` action.
 
 ## Worksheet context (course assignment)
 - Map the lab with gmapping and save as `roboticsLabMap` (.yaml + .pgm) into ~/yahboomcar_ws/src/yahboomcar_nav/maps/.
@@ -32,4 +31,4 @@ Read README.md first: it documents the shape-drawing package (base drives shapes
 - Never run anything that moves the real robot or arm without asking the user first; sim only by default.
 - The user types passwords. Robot IP/username are not recorded here.
 - Repo is public: never commit passwords, IPs, keys or personal data.
-- Nothing from the arm work or the mapping has been run yet.
+- The mapping has not been run yet. Arm drawing: sim only so far (unit tests run in GitHub Actions on push).
