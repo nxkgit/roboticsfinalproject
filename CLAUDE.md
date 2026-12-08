@@ -12,7 +12,7 @@ Read README.md first: it documents the shape-drawing package (base drives shapes
 2. **Arm drawing** (`arm/`, see the README "Arm drawing" section): own closed-form IK for the 5-DOF arm,
    draws `shapes/*.yaml` on a wall (default) or table sheet via MoveIt, group `arm_group`, frame `base_footprint`,
    tip link `arm_link5`. MoveIt `compute_cartesian_path` was dropped: 0 % reachable for y moves (5 DOF).
-   Verified in the MoveIt sim only (2026-11-13); never run on the real arm. Pen offset and sheet position
+   Verified in the MoveIt sim only (2026-11-13, re-run 2026-12-09 with a size sweep, default size now 0.03 m on both planes); never run on the real arm. Pen offset and sheet position
    are unmeasured.
    Gotcha: this VM's `moveit_msgs/_RobotTrajectory.py` is modified/broken (dpkg -V); Python `execute()`
    crashes, so arm_draw.py uses the `execute_trajectory` action.
@@ -31,4 +31,4 @@ Read README.md first: it documents the shape-drawing package (base drives shapes
 - Never run anything that moves the real robot or arm without asking the user first; sim only by default.
 - The user types passwords. Robot IP/username are not recorded here.
 - Repo is public: never commit passwords, IPs, keys or personal data.
-- The mapping has not been run yet. Arm drawing: sim only so far.
+- The mapping has not been run yet. Arm drawing: sim only so far (unit tests run in GitHub Actions on push).

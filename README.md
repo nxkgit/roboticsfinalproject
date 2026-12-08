@@ -209,11 +209,11 @@ under the robot centre; u/v are "right/up" as seen standing behind the robot):
 
 | `--plane` | Sheet | Pen | Default | Largest square (pen offset 0) |
 |---|---|---|---|---|
-| `wall` (default) | vertical, at x = `--surface` (0.42 m) | horizontal, lifts toward the robot | centre y 0, z 0.23; size 6 cm | ~10 cm |
+| `wall` (default) | vertical, at x = `--surface` (0.42 m) | horizontal, lifts toward the robot | centre y 0, z 0.23; size 3 cm | ~10 cm |
 | `table` | horizontal, at z = `--surface` (0.04 m) | straight down, lifts up | centre x 0.24, y −0.02; size 3 cm | ~4 cm |
 
 In wall mode the pen yaws with joint 1; a 5-DOF arm cannot keep it square to the wall.
-The tilt is printed (≤ 6° at the defaults). Pen-down table drawing is limited by the
+The tilt is printed (≤ 3° at the defaults, about 0.9° per cm of size). Pen-down table drawing is limited by the
 8 cm upper-arm links.
 
 **Pen offset.** The pen tip is assumed to be at the `arm_link5` origin (about at the
@@ -245,6 +245,26 @@ The result is printed as cross-track max/mean and end gap, and saved as
 - Drew square, circle, star and heart (wall) and star and zigzag (table). Traced vs planned
   was ≤ 0.05 cm. That only shows the trajectory is followed: the fake controller is perfect.
 - `--size 0.2` is refused (`out of reach`).
+
+### Size sweep (2026-12-09, sim, `--dry-run` with collision checks, all 9 shapes)
+`--scan` (IK + joint limits only): largest square ~0.105 m on the wall, ~0.040 m on the table.
+
+| `--size` (m) | 0.01 | 0.02 | 0.03 | 0.04 | 0.05 | 0.06 | 0.08 | 0.10 |
+|---|---|---|---|---|---|---|---|---|
+| wall: shapes ok | 9/9 | 9/9 | 9/9 | 9/9 | 9/9 | 9/9 | 9/9 | 9/9 |
+| wall: max pen tilt | 0.9° | 1.9° | 2.8° | 3.8° | 4.7° | 5.7° | 7.6° | 9.4° |
+| wall: square time | 5.4 s | 7.4 s | 9.4 s | 11.4 s | 13.5 s | 15.5 s | 19.7 s | 24.0 s |
+| table: shapes ok | 9/9 | 9/9 | 9/9 | 9/9 | 3/9 | 3/9 | 2/9 | 2/9 |
+| table: square time | 5.0 s | 7.6 s | 10.4 s | 13.7 s | refused | refused | refused | refused |
+
+Table refusals at ≥ 0.05 m are joint limits / out of reach (only line, zigzag and rectangle
+survive). Wall 0.10 m, wall 0.03 m, table 0.04 m and table 0.03 m were also executed in the sim:
+every shape drew with traced-vs-planned ≤ 0.06 cm (fake controller, so this only checks execution).
+**Choice:** default 0.03 m on both planes. It matches the ≤ 0.03 m rule for first real runs, keeps
+pen tilt under 3° on the wall and leaves 25 % margin below the 0.04 m table limit (the real
+pen offset and sheet position are unmeasured, so the real reachable area will shift).
+Once the real wall run works, 0.05–0.06 m is safe to try (tilt < 6°); go above 0.08 m only after a `--scan`
+with the measured pen offset.
 
 ### Known VM issue
 `/opt/ros/noetic/lib/python3/dist-packages/moveit_msgs/msg/_RobotTrajectory.py` on this

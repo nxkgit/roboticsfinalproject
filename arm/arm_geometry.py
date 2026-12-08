@@ -351,4 +351,4 @@ def scan_workspace(plane, surface, pen_offset=0.0, elevation=None, res=0.005):
 #   table z = 0.04 m, pen down:       ~0.04 m square centred at x 0.24, y -0.02
 # Re-run `arm_draw.py --scan` after measuring how far your pen sticks out.
 DEFAULTS = {'table': {'center': (0.24, -0.02), 'surface': 0.04, 'size': 0.03},
-            'wall': {'center': (0.0, 0.23), 'surface': 0.42, 'size': 0.06}}
+            'wall': {'center': (0.0, 0.23), 'surface': 0.42, 'size': 0.03}}
