@@ -15,3 +15,7 @@ jobs:
         run: cd arm && python3 -m unittest -v test_arm_geometry
       - name: marker_geometry
         run: cd arm && python3 -m unittest -v test_marker_geometry
+      - name: dot_plan
+        run: python3 src/test_dot_plan.py
+      - name: dot_shape (cli, dry run)
+        run: python3 src/test_dot_shape.py

@@ -107,7 +107,8 @@ class Arm(object):
         from yahboomcar_msgs.msg import ArmJoint
         from yahboomcar_msgs.srv import RobotArmArray
         self.rospy, self.ArmJoint = rospy, ArmJoint
-        rospy.init_node('marker_dot', anonymous=True)
+        if not rospy.core.is_initialized():
+            rospy.init_node('marker_dot', anonymous=True)
         self.pub = rospy.Publisher('TargetAngle', ArmJoint, queue_size=10)
         rospy.wait_for_service('CurrentAngle', timeout=5)
         self.srv = rospy.ServiceProxy('CurrentAngle', RobotArmArray)
@@ -286,6 +287,17 @@ def stage_probe(a, arm):
     return 0
 
 
+def drop_dot(a, arm, x, el, pen_offset, q_hover, label='dot'):
+    """Hover -> down to the floor (+ press) -> rest -> back to hover. The arm must already be at hover."""
+    grip = arm.cmd[5]
+    z_hover, z_floor = a.floor_z + a.hover, a.floor_z - a.press / 1000.0
+    qd = mg.vertical_path(x, 0.0, z_hover, z_floor, pen_offset, q_hover, step=0.002, elevation=el)
+    arm.follow(qd, grip, 0.002 / a.descent_speed, label='%s down' % label)
+    time.sleep(a.dwell)
+    qu = mg.vertical_path(x, 0.0, z_floor, z_hover, pen_offset, qd[-1], step=0.002, elevation=el)
+    arm.follow(qu, grip, 0.002 / a.descent_speed, label='%s up' % label)
+
+
 def stage_dot(a, arm):
     d = load_calib()
     pen_offset = a.pen_offset if a.pen_offset is not None else d.get('pen_offset')
@@ -298,14 +310,8 @@ def stage_dot(a, arm):
                'The marker goes to the floor at %.0f mm/s. Floor clear, hand near the power switch.'
             % (a.count, x, -math.degrees(el), pen_offset, a.descent_speed * 1000))
     q0 = go_hover(a, arm, pen_offset, spot)
-    grip = arm.cmd[5]
-    z_hover, z_floor = a.floor_z + a.hover, a.floor_z - a.press / 1000.0
     for i in range(a.count):
-        qd = mg.vertical_path(x, 0.0, z_hover, z_floor, pen_offset, q0, step=0.002, elevation=el)
-        arm.follow(qd, grip, 0.002 / a.descent_speed, label='dot %d down' % (i + 1))
-        time.sleep(a.dwell)
-        qu = mg.vertical_path(x, 0.0, z_floor, z_hover, pen_offset, qd[-1], step=0.002, elevation=el)
-        arm.follow(qu, grip, 0.002 / a.descent_speed, label='dot %d up' % (i + 1))
+        drop_dot(a, arm, x, el, pen_offset, q0, 'dot %d' % (i + 1))
     print('done: %d dot(s)' % a.count)
     return 0
 
