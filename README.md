@@ -284,3 +284,33 @@ That includes Yahboom's `04_cartesian.py`. `arm_draw.py` avoids it, but to fix i
 4. Then with the sheet, starting with `--surface` 2–3 mm short of the paper (wall: smaller x)
    and stepping in until the pen marks. A servo arm has no force control, so pressing past
    the paper strains the servos.
+
+## Dot drawing: marker dots on the floor (arm + base)
+
+The 5-DOF arm only reaches a thin band of floor (about 0.26-0.30 m ahead of the base with the marker
+pointing down), so a shape is drawn by **stopping the base and dropping one dot at that fixed spot, then
+moving on**. Corners are in-place turns (a square turns 90 degrees three times).
+
+| File | Purpose |
+|---|---|
+| `arm/marker_dot.py` | Arm stages: `grip`, `lift`, `probe`, `dot`, `all`. Talks to the driver (`TargetAngle`, `CurrentAngle`), 2 degree steps, servo read-back after every move |
+| `arm/marker_geometry.py` | Pure planning: floor reach band, vertical lowering, clearance check |
+| `src/dot_plan.py` | Pure planning: dots along a `shapes/*.yaml` shape and the robot pose for each |
+| `src/dot_shape.py` | Runs it: drive, stop, drop a dot, repeat (`--dry-run`, `--no-arm`, `--only N`) |
+
+Order of a real run (the real master is local on the robot; type `YES` at each prompt):
+
+1. `python3 arm/marker_dot.py all --pen-offset 0.09 --hover 0.04` : grip the marker, measure its real offset
+   (you say when it touches the floor), leave one dot. Saves `~/.marker_dot_calib.json` (grip + offset).
+   Redo this when the marker changes or is re-seated; otherwise skip it.
+2. `python3 src/dot_shape.py square --dry-run` : prints the dots, the robot poses and the floor area needed. Nothing moves.
+3. `python3 src/dot_shape.py square --no-arm --only 5` : drives the base along the first side only, no marker.
+4. `python3 src/dot_shape.py square` : the full square (default 0.40 m side, a dot every 0.10 m, 16 dots).
+
+Simulate the base on a separate master so nothing reaches the real base:
+`roscore -p 11312 & export ROS_MASTER_URI=http://localhost:11312; python3 src/fake_odom_sim.py &`
+then `python3 src/dot_shape.py square --no-arm --yes`.
+
+Safety: base capped at 0.15 m/s and 0.6 rad/s, odometry watchdog, per-move timeout, zero Twist on every exit,
+`YES` prompt. Never run the base without checking the floor area printed by the dry run. The base pose comes
+from odometry, so dot positions drift with it; closure error of the square is the measure of that.
