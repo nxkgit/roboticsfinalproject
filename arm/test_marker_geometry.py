@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# Unit tests for marker_geometry.py and marker_dot.py's argument handling (no ROS needed).
+import math
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import arm_geometry as ag  # noqa: E402
+import marker_dot as md  # noqa: E402
+import marker_geometry as mg  # noqa: E402
+
+
+class TestServoMapping(unittest.TestCase):
+    def test_home_is_90(self):
+        self.assertEqual(mg.q_to_servo([0] * 5), [90.0] * 5)
+
+    def test_round_trip(self):
+        q = [0.3, -0.6, 1.0, -1.2, 0.1]
+        for a, b in zip(mg.servo_to_q(mg.q_to_servo(q)), q):
+            self.assertAlmostEqual(a, b)
+
+    def test_out_of_range_refused(self):
+        with self.assertRaises(mg.PlanError):
+            mg.check_servo_path([[90, 90, 90, 190, 90, 30]])
+
+
+class TestSpot(unittest.TestCase):
+    def test_spot_exists_for_short_markers(self):
+        for po in (0.04, 0.06, 0.08):
+            s = mg.find_spot(po)
+            self.assertIsNotNone(s, po)
+            x, el, lo, hi = s
+            self.assertTrue(lo <= x <= hi)
+            self.assertTrue(mg.spot_ok(x, 0.0, 0.0, 0.03, po, el))
+
+    def test_ik_puts_tip_on_floor(self):
+        x, el, _, _ = mg.find_spot(0.06)
+        q = mg.solve_el((x, 0.0, 0.0), 0.06, el)
+        tip, _ = ag.tip(q, 0.06)
+        self.assertAlmostEqual(tip[2], 0.0, places=3)
+        self.assertAlmostEqual(tip[0], x, places=3)
+        self.assertAlmostEqual(tip[1], 0.0, places=3)
+
+    def test_unreachable_floor_is_refused(self):
+        with self.assertRaises(mg.PlanError):
+            mg.solve_el((0.45, 0.0, 0.0), 0.06, mg.PEN_DOWN)
+        self.assertFalse(mg.reachable(0.45, 0.0, 0.0, 0.03, 0.06)[0])
+
+    def test_servos_stay_in_range_over_the_dot_move(self):
+        x, el, _, _ = mg.find_spot(0.06)
+        qh = mg.solve_el((x, 0.0, 0.03), 0.06, el)
+        path = mg.vertical_path(x, 0.0, 0.03, 0.0, 0.06, qh, 0.002, el)
+        mg.check_servo_path([mg.q_to_servo(q) for q in path])
+        self.assertEqual(len(path), 15)
+
+    def test_vertical_path_goes_straight_down(self):
+        x, el, _, _ = mg.find_spot(0.06)
+        qh = mg.solve_el((x, 0.0, 0.03), 0.06, el)
+        for q, z in zip(mg.vertical_path(x, 0.0, 0.03, 0.0, 0.06, qh, 0.002, el),
+                        [0.03 - 0.002 * i for i in range(1, 16)]):
+            t, _ = ag.tip(q, 0.06)
+            self.assertAlmostEqual(t[2], z, places=3)
+            self.assertAlmostEqual(t[0], x, places=3)
+
+    def test_no_spot_when_nothing_reachable(self):
+        self.assertIsNone(mg.find_spot(0.06, floor_z=-0.2))
+
+
+class TestMoves(unittest.TestCase):
+    def test_joint_moves_step_limit_and_end(self):
+        a, b = [90.0] * 6, [100.0, 90, 70, 90, 90, 30]
+        moves = mg.joint_moves(a, b, 2.0)
+        self.assertEqual(moves[-1], b)
+        prev = a
+        for m in moves:
+            self.assertLessEqual(max(abs(u - v) for u, v in zip(m, prev)), 2.0 + 1e-9)
+            prev = m
+
+
+class TestReadback(unittest.TestCase):
+    def test_retries_failed_read(self):
+        reads = iter([[-1.0, 90, 90, 90, 90, 30], [90, 90, 90, -1.0, 90, 30], [91, 90, 90, 90, 90, 30]])
+        self.assertEqual(mg.read_valid(lambda: next(reads), sleep=lambda t: None)[0], 91)
+
+    def test_gives_up_after_repeated_failures(self):
+        with self.assertRaises(RuntimeError):
+            mg.read_valid(lambda: [-1.0] * 6, tries=3, sleep=lambda t: None)
+
+
+class TestClearance(unittest.TestCase):
+    def test_hover_move_ok_and_floor_dive_refused(self):
+        a = [90.0, 78.0, 8.0, 5.0, 90.0, 141.0]
+        x, el, _, _ = mg.find_spot(0.09, 0.0, 0.04)
+        b = mg.q_to_servo(mg.solve_el((x, 0.0, 0.04), 0.09, el)) + [141.0]
+        self.assertGreater(mg.check_clearance(a, b, 0.09, 0.0), 0.008)
+        with self.assertRaises(mg.PlanError):
+            mg.check_clearance(a, b, 0.09, 0.0, slack=0.2)      # marker far longer than assumed
+        with self.assertRaises(mg.PlanError):
+            mg.check_clearance(a, b, 0.09, 0.05)               # floor 5 cm higher than assumed
+
+
+class TestDots(unittest.TestCase):
+    def test_dots_on_line_are_spaced(self):
+        spec = {'name': 'line', 'start': [0.0, 0.0], 'segments': [{'type': 'line', 'to': [1.0, 0.0]}]}
+        dots = mg.dots_for_shape(spec, 0.10, 0.02, (0.24, 0.0))
+        self.assertEqual(len(dots), 6)
+        for a, b in zip(dots, dots[1:]):
+            self.assertAlmostEqual(math.hypot(b[0] - a[0], b[1] - a[1]), 0.02, places=6)
+
+    def test_order_starts_at_first(self):
+        d = [(0, 0), (3, 0), (1, 0), (2, 0)]
+        self.assertEqual(mg.order_dots(d), [(0, 0), (1, 0), (2, 0), (3, 0)])
+
+
+class TestFlow(unittest.TestCase):
+    def test_all_runs_stages_in_order_and_dots_with_measured_offset(self):
+        calls, saved = [], {}
+        orig = (md.stage_grip, md.stage_lift, md.stage_probe, md.stage_dot, md.load_calib, md.confirm)
+        try:
+            md.stage_grip = lambda a, arm: calls.append('grip') or 0
+            md.stage_lift = lambda a, arm: calls.append('lift') or 0
+            md.stage_probe = lambda a, arm: calls.append('probe') or saved.update(pen_offset=0.094) or 0
+            md.stage_dot = lambda a, arm: calls.append('dot %.3f' % a.pen_offset) or 0
+            md.load_calib = lambda: saved
+            md.confirm = lambda a, text: calls.append('confirm')
+            a = md.parse_args(['all', '--pen-offset', '0.09'])
+            self.assertEqual(md.run_all(a, None), 0)
+        finally:
+            (md.stage_grip, md.stage_lift, md.stage_probe, md.stage_dot, md.load_calib, md.confirm) = orig
+        self.assertEqual(calls, ['confirm', 'grip', 'lift', 'probe', 'dot 0.094'])
+
+    def test_all_stops_if_a_stage_fails(self):
+        calls = []
+        orig = (md.stage_grip, md.stage_lift, md.stage_probe, md.stage_dot, md.confirm)
+        try:
+            md.stage_grip = lambda a, arm: calls.append('grip') or 1
+            md.stage_lift = lambda a, arm: calls.append('lift') or 0
+            md.stage_probe = lambda a, arm: calls.append('probe') or 0
+            md.stage_dot = lambda a, arm: calls.append('dot') or 0
+            md.confirm = lambda a, text: None
+            self.assertEqual(md.run_all(md.parse_args(['all', '--pen-offset', '0.09']), None), 1)
+        finally:
+            (md.stage_grip, md.stage_lift, md.stage_probe, md.stage_dot, md.confirm) = orig
+        self.assertEqual(calls, ['grip'])
+
+    def test_all_needs_pen_offset(self):
+        with self.assertRaises(SystemExit):
+            md.parse_args(['all'])
+
+
+class TestArgs(unittest.TestCase):
+    def test_pen_offset_required_for_motion(self):
+        for stage in ('probe', 'spot'):
+            with self.assertRaises(SystemExit):
+                md.parse_args([stage])
+
+    def test_caps(self):
+        a = md.parse_args(['probe', '--pen-offset', '0.06', '--joint-speed', '999', '--descent-speed', '1'])
+        self.assertEqual(a.joint_speed, 30.0)
+        self.assertEqual(a.descent_speed, 0.02)
+
+    def test_grip_clamped(self):
+        a = md.parse_args(['grip', '--grip-open', '5', '--grip-closed', '500'])
+        self.assertEqual((a.grip_open, a.grip_closed), (30.0, 180.0))
+
+    def test_choose_spot_refuses_far_x(self):
+        a = md.parse_args(['probe', '--pen-offset', '0.06', '--x', '0.40', '--elevation', '90'])
+        with self.assertRaises(mg.PlanError):
+            md.choose_spot(a, 0.06)
+
+
+if __name__ == '__main__':
+    unittest.main()

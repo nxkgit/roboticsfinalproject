@@ -13,3 +13,5 @@ jobs:
         run: python3 src/test_shape_geometry.py
       - name: arm_geometry
         run: cd arm && python3 -m unittest -v test_arm_geometry
+      - name: marker_geometry
+        run: cd arm && python3 -m unittest -v test_marker_geometry
