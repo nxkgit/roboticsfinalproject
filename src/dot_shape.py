@@ -72,7 +72,7 @@ def parse_args(argv=None):
                     help='marker height above the floor between dots (m); the arm rests ~6 mm below the commanded height '
                          '(servo sag), so 0.015 fails the clearance check')
     ap.add_argument('--descent-speed', type=float, default=0.02, help='marker lowering/raising speed m/s (capped at 0.02)')
-    ap.add_argument('--press', type=float, default=6.0, help='mm past the probed touch point (1 and 3 mm missed on the floor)')
+    ap.add_argument('--press', type=float, default=7.0, help='mm past the probed touch point (1 and 3 mm missed, 6 mm still missed some, 9 mm is too deep)')
     ap.add_argument('--dwell', type=float, default=0.5, help='seconds the marker rests on the floor')
     a = ap.parse_args(argv)
     a.speed = max(0.01, min(a.speed, MAX_LINEAR))
