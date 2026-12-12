@@ -217,14 +217,23 @@ class Base(object):
 
 
 def run(a, plan):
-    from marker_dot import Arm, drop_dot, go_hover, choose_spot  # noqa: F401  (arm import is cheap; Arm made below)
+    from marker_dot import Arm, drop_dot, go_hover, choose_spot, preflight  # noqa: F401  (arm import is cheap; Arm made below)
+    arm = spot = q_hover = ma = None
+    if not a.no_arm:
+        # Setup check first: nothing (base or arm) moves unless the marker was gripped and probed
+        # recently and the gripper still reports holding it.
+        ma = arm_args(a)
+        arm = Arm(ma.joint_speed, ma.descent_speed)
+        problems = preflight(arm)
+        if problems:
+            raise AbortRun('marker setup check failed, nothing moved:\n  - %s\n'
+                           'run `python3 arm/marker_dot.py all --pen-offset 0.09 --hover 0.04` first'
+                           % '\n  - '.join(problems))
+        print('setup check OK: marker gripped and probed, gripper still holding it')
     base = Base(a.odom_topic, a.cmd_vel_topic, a.speed, a.turn)
     odom0 = base.get()
     print('start pose in odom: x %.3f y %.3f yaw %.1f deg' % (odom0[0], odom0[1], math.degrees(odom0[2])))
-    arm = spot = q_hover = ma = None
-    if not a.no_arm:
-        ma = arm_args(a)
-        arm = Arm(ma.joint_speed, ma.descent_speed)
+    if arm is not None:
         spot = choose_spot(ma, a.pen_offset)
         q_hover = go_hover(ma, arm, a.pen_offset, spot)
     n = len(plan.dots) if a.only is None else min(a.only, len(plan.dots))

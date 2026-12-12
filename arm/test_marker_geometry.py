@@ -170,5 +170,34 @@ class TestArgs(unittest.TestCase):
             md.choose_spot(a, 0.06)
 
 
+class TestSetupPreflight(unittest.TestCase):
+    NOW = 1_000_000.0
+    GOOD = {'grip': 150.0, 'grip_read': 148.0, 'grip_time': NOW - 600, 'pen_offset': 0.1, 'probe_time': NOW - 300}
+
+    def test_good(self):
+        self.assertEqual(mg.setup_problems(self.GOOD, self.NOW, 150.0), [])
+
+    def test_never_run(self):
+        self.assertTrue(mg.setup_problems({}, self.NOW, 150.0))
+
+    def test_old_calibration_without_stamps_refused(self):
+        old = {'grip': 150.0, 'pen_offset': 0.1}
+        self.assertTrue(any('time stamp' in p for p in mg.setup_problems(old, self.NOW, 150.0)))
+
+    def test_stale(self):
+        c = dict(self.GOOD, grip_time=self.NOW - 9 * 3600)
+        self.assertTrue(any('old' in p for p in mg.setup_problems(c, self.NOW, 148.0)))
+
+    def test_marker_dropped(self):
+        self.assertTrue(any('dropped' in p for p in mg.setup_problems(self.GOOD, self.NOW, 30.0)))
+
+    def test_unreadable(self):
+        self.assertTrue(mg.setup_problems(self.GOOD, self.NOW, None))
+
+    def test_future_stamp(self):
+        c = dict(self.GOOD, probe_time=self.NOW + 3600)
+        self.assertTrue(any('future' in p for p in mg.setup_problems(c, self.NOW, 148.0)))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -205,3 +205,37 @@ def read_valid(read_fn, tries=6, wait=0.05, sleep=None):
             return last
         sleep(wait)
     raise RuntimeError('servo read-back failed %d times in a row (last: %s)' % (tries, last))
+
+
+# ---------------------------------------------------------
+# Setup preflight: has `marker_dot.py all` (grip + probe) been run, and is the marker still held?
+# ---------------------------------------------------------
+SETUP_MAX_AGE_H = 8.0     # hours: a grip/probe older than this must be redone
+GRIP_READ_TOL = 8.0       # deg: live gripper angle may differ this much from the angle read after gripping
+
+
+def setup_problems(calib, now, grip_now, max_age_h=SETUP_MAX_AGE_H, tol=GRIP_READ_TOL):
+    """Return a list of reasons the marker setup cannot be trusted (empty list = OK).
+
+    calib: dict from ~/.marker_dot_calib.json; now: epoch seconds; grip_now: live gripper servo angle
+    (None if not read). Pure function, so it is unit tested without ROS."""
+    bad = []
+    for key, what in (('grip', 'gripped'), ('pen_offset', 'probed')):
+        if key not in calib:
+            bad.append('marker not %s yet (no %s saved)' % (what, key))
+    for key, what in (('grip_time', 'grip'), ('probe_time', 'probe')):
+        t = calib.get(key)
+        if t is None:
+            bad.append('no %s time stamp (setup from an older version or never run)' % what)
+        elif t > now + 60.0:
+            bad.append('%s time stamp is in the future (clock changed?)' % what)
+        elif now - t > max_age_h * 3600.0:
+            bad.append('%s is %.1f h old (limit %.0f h)' % (what, (now - t) / 3600.0, max_age_h))
+    if 'grip_read' not in calib:
+        bad.append('no gripper read-back saved with the grip')
+    elif grip_now is None:
+        bad.append('gripper angle could not be read')
+    elif abs(grip_now - calib['grip_read']) > tol:
+        bad.append('gripper reads %.0f deg but was %.0f deg when it gripped (marker dropped or arm reset?)'
+                   % (grip_now, calib['grip_read']))
+    return bad
