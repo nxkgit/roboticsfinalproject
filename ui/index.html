@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shape Drawer</title>
+<style>
+  :root {
+    --bg: #f5f5f2; --card: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #dcdcd6;
+    --accent: #1f6feb; --ok: #1a7f37; --warn: #9a6700; --bad: #c62828; --warn-bg: #fff8e1; --bad-bg: #fdecea; --ok-bg: #e8f5e9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --card: #201f1d; --ink: #f0efe9; --muted: #9a9993; --line: #3a3935;
+            --accent: #5b9bff; --ok: #56d364; --warn: #e3b341; --bad: #ff7b72; --warn-bg: #2d2610; --bad-bg: #321a18; --ok-bg: #12261a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 18px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+  h1 { font-size: 28px; margin: 0; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 15px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .pill.ok .dot { background: var(--ok); } .pill.bad .dot { background: var(--bad); } .pill.warn .dot { background: var(--warn); }
+  .notice { border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; font-size: 16px; border: 1px solid var(--line); background: var(--card); }
+  .notice.warn { background: var(--warn-bg); border-color: var(--warn); } .notice.bad { background: var(--bad-bg); border-color: var(--bad); } .notice.ok { background: var(--ok-bg); border-color: var(--ok); }
+  .notice ul { margin: 6px 0 0 20px; padding: 0; } .notice code { background: rgba(127,127,127,.18); padding: 1px 6px; border-radius: 4px; }
+  #checklist { display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 17px; }
+  #checklist span.ok::before { content: "✓ "; color: var(--ok); font-weight: 700; }
+  #checklist span.no::before { content: "✗ "; color: var(--bad); font-weight: 700; }
+  .shapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .shape { background: var(--card); border: 2px solid var(--line); border-radius: 16px; padding: 18px; text-align: center; cursor: pointer; font: inherit; color: inherit; }
+  .shape:hover:not(:disabled) { border-color: var(--accent); }
+  .shape[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .shape:disabled { opacity: .55; cursor: not-allowed; }
+  .shape svg { width: 140px; height: 140px; display: block; margin: 0 auto 8px; }
+  .shape .name { font-size: 24px; font-weight: 600; }
+  .shape .meta { color: var(--muted); font-size: 15px; margin-top: 4px; min-height: 22px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 18px; }
+  label.check { display: flex; gap: 12px; align-items: flex-start; font-size: 17px; cursor: pointer; }
+  label.check input { width: 26px; height: 26px; margin-top: 2px; flex: none; }
+  button.go, button.stop { width: 100%; font: inherit; font-size: 24px; font-weight: 700; border: 0; border-radius: 14px; padding: 18px; color: #fff; cursor: pointer; margin-top: 14px; }
+  button.go { background: var(--accent); } button.go:disabled { background: var(--line); color: var(--muted); cursor: not-allowed; }
+  button.stop { background: var(--bad); font-size: 32px; padding: 26px; }
+  .bar { height: 18px; background: var(--line); border-radius: 9px; overflow: hidden; margin: 10px 0; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  .big { font-size: 26px; font-weight: 600; }
+  pre#log { background: #11110f; color: #d8d8d0; border-radius: 10px; padding: 12px; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; height: 180px; overflow: auto; margin: 12px 0 0; white-space: pre-wrap; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 15px; margin-top: 12px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Shape Drawer</h1>
+    <div class="pills">
+      <span class="pill" id="pill-driver"><span class="dot"></span><span>Robot</span></span>
+      <span class="pill" id="pill-setup"><span class="dot"></span><span>Marker</span></span>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <section id="pick">
+    <div class="shapes" id="shapes"></div>
+    <div class="panel" id="checklist" aria-live="polite"></div>
+    <div class="panel">
+      <label class="check"><input type="checkbox" id="confirm">
+        <span id="confirm-text">The floor in front of the robot is clear and I have a hand near the power switch.</span></label>
+      <button class="go" id="go" disabled>Choose a shape</button>
+    </div>
+  </section>
+
+  <section id="run" hidden>
+    <div class="panel">
+      <div class="big" id="run-title">Drawing…</div>
+      <div class="bar"><div id="bar"></div></div>
+      <div id="run-sub" style="color:var(--muted)">Starting…</div>
+      <button class="stop" id="stop">STOP</button>
+      <details><summary>Details</summary><pre id="log"></pre></details>
+    </div>
+  </section>
+</main>
+
+<script>
+const ICONS = {
+  square: '<svg viewBox="0 0 120 120" aria-hidden="true"><rect x="22" y="22" width="76" height="76" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="1 9" stroke-linecap="round"/><circle cx="22" cy="22" r="4"/><circle cx="98" cy="22" r="4"/><circle cx="98" cy="98" r="4"/><circle cx="22" cy="98" r="4"/></svg>',
+  triangle: '<svg viewBox="0 0 120 120" aria-hidden="true"><polygon points="60,20 100,96 20,96" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="1 9" stroke-linecap="round"/><circle cx="60" cy="20" r="4"/><circle cx="100" cy="96" r="4"/><circle cx="20" cy="96" r="4"/></svg>'
+};
+const $ = id => document.getElementById(id);
+let state = {shapes: [], selected: null, driver: false, setupOk: false, running: false, plans: {}};
+let logNext = 0, lastRunKey = null;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  return r.json().catch(() => ({}));
+}
+function pill(id, cls, text) { const el = $(id); el.className = 'pill ' + cls; el.lastElementChild.textContent = text; }
+function notice(cls, html) { const n = $('notice'); if (!html) { n.hidden = true; return; } n.hidden = false; n.className = 'notice ' + cls; n.innerHTML = html; }
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
+
+function renderShapes() {
+  const box = $('shapes');
+  if (box.children.length !== state.shapes.length) {
+    box.innerHTML = '';
+    for (const s of state.shapes) {
+      const b = document.createElement('button');
+      b.className = 'shape'; b.dataset.id = s.id;
+      b.innerHTML = (ICONS[s.id] || '') + '<div class="name">' + esc(s.label) + '</div><div class="meta" id="meta-' + s.id + '"></div>';
+      b.onclick = () => { state.selected = s.id; if (!state.plans[s.id]) loadPlan(s.id); render(); };
+      box.appendChild(b);
+    }
+  }
+  for (const b of box.children) {
+    b.setAttribute('aria-pressed', state.selected === b.dataset.id);
+    b.disabled = state.running;
+    const p = state.plans[b.dataset.id];
+    $('meta-' + b.dataset.id).textContent = p && p.dots ? p.dots + ' dots · about ' + Math.round(p.seconds / 60 * 10) / 10 + ' min' : '';
+  }
+}
+async function loadPlan(id) { state.plans[id] = await api('/api/plan?shape=' + id); render(); }
+
+function render() {
+  renderShapes();
+  const sel = state.selected, plan = sel && state.plans[sel];
+  const label = (state.shapes.find(s => s.id === sel) || {}).label;
+  $('run').hidden = !state.running; $('pick').hidden = state.running;
+  if (plan && plan.floor_w)
+    $('confirm-text').textContent = 'The floor is clear (' + plan.floor_w.toFixed(1) + ' × ' + plan.floor_h.toFixed(1) + ' m around the robot, with paper in front) and I have a hand near the power switch.';
+  const ready = sel && state.driver && state.setupOk && $('confirm').checked && !state.running;
+  $('go').disabled = !ready;
+  $('go').textContent = sel ? 'Draw ' + label.toLowerCase() : 'Choose a shape';
+}
+
+async function refresh() {
+  try {
+    const s = await api('/api/status');
+    state.shapes = s.shapes; state.driver = s.driver; state.setupOk = !!s.setup.ok;
+    state.running = s.job.state === 'running';
+    pill('pill-driver', s.driver ? 'ok' : 'bad', s.driver ? 'Robot ready' : 'Robot not running');
+    pill('pill-setup', s.setup.ok ? 'ok' : (s.driver ? 'warn' : 'bad'), s.setup.ok ? 'Marker ready' : 'Marker setup needed');
+    const c = s.setup.checks || {};
+    $('checklist').innerHTML = [['gripped', 'Marker gripped'], ['probed', 'Marker length measured (probe)'], ['holding', 'Gripper still holding it']]
+      .map(([k, t]) => '<span class="' + (c[k] ? 'ok' : 'no') + '">' + t + '</span>').join('');
+    if (state.running) { notice('', ''); }
+    else if (!s.driver) notice('bad', '<b>The robot driver is not running.</b> Start it with <code>bash ~/run_setup.sh start</code>, then this page updates by itself.');
+    else if (!s.setup.ok) notice('warn', '<b>The marker needs setting up.</b> Run <code>bash ~/run_setup.sh</code> in a terminal (grip and probe, about two minutes).<ul>' + s.setup.problems.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul>');
+    else if (s.job.state === 'done') notice('ok', '<b>Done.</b> ' + esc(s.job.message) + (s.job.error_max != null ? ' Dots landed within ' + (s.job.error_max * 100).toFixed(1) + ' cm of plan (mean ' + (s.job.error_mean * 100).toFixed(1) + ' cm).' : ''));
+    else if (s.job.state === 'stopped') notice('warn', '<b>Stopped.</b> ' + esc(s.job.message));
+    else if (s.job.state === 'failed') notice('bad', '<b>The run did not finish.</b> ' + esc(s.job.message));
+    else notice('', '');
+    if (state.running) await refreshJob(s.job);
+    render();
+  } catch (e) { pill('pill-driver', 'bad', 'UI lost the server'); }
+}
+async function refreshJob(j) {
+  const key = j.shape + ':' + (j.started || '');
+  const full = await api('/api/job?since=' + logNext);
+  logNext = full.next;
+  const log = $('log'); log.textContent += full.log.join('\n') + (full.log.length ? '\n' : ''); log.scrollTop = log.scrollHeight;
+  const total = full.dots || (state.plans[full.shape] || {}).dots || 0;
+  $('bar').style.width = total ? Math.round(100 * full.dot / total) + '%' : '0';
+  $('run-title').textContent = 'Drawing the ' + (full.shape || '') + '…';
+  $('run-sub').textContent = total ? 'Dot ' + full.dot + ' of ' + total : 'Starting up — checking the marker setup…';
+}
+
+$('confirm').onchange = render;
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  const r = await api('/api/start', {shape: state.selected, confirm: $('confirm').checked});
+  if (!r.ok) { notice('bad', '<b>Could not start.</b> ' + esc(r.error || '')); return; }
+  $('confirm').checked = false; $('log').textContent = ''; logNext = 0; $('bar').style.width = '0';
+  state.running = true; render(); refresh();
+};
+$('stop').onclick = async () => { $('stop').textContent = 'Stopping…'; await api('/api/stop', {}); $('stop').textContent = 'STOP'; refresh(); };
+
+refresh().then(() => { for (const s of state.shapes) loadPlan(s.id); });
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+# ---------------------------------------------------------
+# Local web UI: pick a shape, confirm the floor is clear, press Draw, watch progress, press Stop.
+#
+#   bash ~/run_ui.sh                       # starts the robot driver if needed, then this server
+#   python3 ui/server.py --port 8000       # just the server (ROS must already be sourced and running)
+#
+# It runs src/dot_shape.py as a subprocess, so every safety check in that script still applies (setup
+# check, speed caps, odometry watchdog). The UI's "floor is clear / hand near the power switch" tick box
+# replaces the YES prompt (the UI passes --yes). Stop sends Ctrl-C to the script, which stops the base.
+#
+# Safety of the server itself: it listens on 127.0.0.1 only unless --host is given, accepts only JSON
+# POSTs whose Host/Origin are this server, and only draws the shapes in SHAPES.
+# Python standard library only; the page uses no outside resources, so it works offline.
+# ---------------------------------------------------------
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, '..'))
+SHAPES = [{'id': 'square', 'label': 'Square'}, {'id': 'triangle', 'label': 'Triangle'}]
+ALLOWED = {s['id'] for s in SHAPES}
+LOG_PATH = os.path.expanduser('~/ros_logs/ui_last.log')
+MAX_LINES = 2000
+STOP_GRACE = 6.0        # s between Ctrl-C and a forced stop
+
+PROGRESS_RE = re.compile(r'^dot\s+(\d+)/(\d+):')
+DONE_RE = re.compile(r'^finished (\d+) dot\(s\)\. Dot position error from odometry \(m\): mean ([\d.]+), max ([\d.]+)')
+PLAN_DOTS_RE = re.compile(r'(\d+) dots')
+PLAN_FLOOR_RE = re.compile(r'floor the robot body needs: ([\d.]+) x ([\d.]+) m')
+PLAN_TIME_RE = re.compile(r'about (\d+) s')
+
+
+# ---------------------------------------------------------
+# Pure helpers (unit tested in test_server.py)
+# ---------------------------------------------------------
+def host_ok(host_header, extra_hosts=()):
+    """True if a Host/Origin host (with optional port) is this server. Blocks DNS-rebinding and other sites."""
+    if not host_header:
+        return False
+    h = host_header.strip().lower()
+    if h.startswith('['):
+        name = h[1:h.find(']')] if ']' in h else h
+    else:
+        name = h.rsplit(':', 1)[0] if ':' in h else h
+    return name in ('localhost', '127.0.0.1', '::1') or name in [x.lower() for x in extra_hosts]
+
+
+def origin_ok(origin, extra_hosts=()):
+    if not origin:
+        return True          # same-origin fetches from the page may omit it; Host is still checked
+    u = urlparse(origin)
+    return u.scheme in ('http', 'https') and host_ok(u.netloc, extra_hosts)
+
+
+def parse_plan(text):
+    """Dots, floor box (m) and time (s) from `dot_shape.py --dry-run` output."""
+    out = {}
+    m = PLAN_DOTS_RE.search(text)
+    if m:
+        out['dots'] = int(m.group(1))
+    m = PLAN_FLOOR_RE.search(text)
+    if m:
+        out['floor_w'], out['floor_h'] = float(m.group(1)), float(m.group(2))
+    m = PLAN_TIME_RE.search(text)
+    if m:
+        out['seconds'] = int(m.group(1))
+    return out
+
+
+def summarize(lines, code, stopped_by_user, running):
+    """State of a job from its output lines: dict(state, dot, dots, message, error_mean, error_max)."""
+    dot = dots = 0
+    done = None
+    last_problem = None
+    for ln in lines:
+        m = PROGRESS_RE.match(ln)
+        if m:
+            dot, dots = int(m.group(1)), int(m.group(2))
+        m = DONE_RE.match(ln)
+        if m:
+            done = (float(m.group(2)), float(m.group(3)))
+        if ln.startswith(('ABORTED', 'STOPPED', 'refused', 'cannot load', 'no saved', 'the arm needs')):
+            last_problem = ln
+    # a multi-line setup message: keep the lines after "marker setup check failed"
+    for i, ln in enumerate(lines):
+        if 'marker setup check failed' in ln:
+            last_problem = ' '.join(x.strip() for x in lines[i:i + 6] if x.strip().startswith(('ABORTED', '-', 'marker', 'run')) or 'setup check' in x)
+    res = {'dot': dot, 'dots': dots, 'message': '', 'error_mean': None, 'error_max': None}
+    if running:
+        res['state'] = 'running'
+    elif stopped_by_user:
+        res['state'] = 'stopped'
+        res['message'] = 'Stopped. The base stopped where it was.'
+    elif code == 0 and done:
+        res['state'] = 'done'
+        res['error_mean'], res['error_max'] = done
+        res['message'] = 'Finished %d dots.' % dot if dot else 'Finished.'
+    elif code is None:
+        res['state'] = 'idle'
+    else:
+        res['state'] = 'failed'
+        res['message'] = last_problem or 'The run ended with an error (exit code %s).' % code
+    return res
+
+
+# ---------------------------------------------------------
+# The one running job
+# ---------------------------------------------------------
+class Job(object):
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc = None
+        self.shape = None
+        self.lines = []
+        self.code = None
+        self.stopped = False
+        self.started = None
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self, shape):
+        with self.lock:
+            if self.running():
+                return False, 'a shape is already being drawn'
+            if shape not in ALLOWED:
+                return False, 'unknown shape'
+            cmd = [sys.executable, '-u', os.path.join(REPO, 'src', 'dot_shape.py'), shape, '--yes']
+            self.lines, self.code, self.stopped, self.shape = [], None, False, shape
+            self.started = time.time()
+            self.proc = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, universal_newlines=True, bufsize=1,
+                                         start_new_session=True)
+            threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+            return True, ''
+
+    def _read(self, proc):
+        try:
+            os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+            log = open(LOG_PATH, 'w')
+        except OSError:
+            log = None
+        for line in proc.stdout:
+            line = line.rstrip('\n')
+            with self.lock:
+                self.lines.append(line)
+                del self.lines[:-MAX_LINES]
+            if log:
+                log.write(line + '\n')
+                log.flush()
+        proc.wait()
+        with self.lock:
+            self.code = proc.returncode
+        if log:
+            log.close()
+
+    def stop(self):
+        """Ctrl-C to the script (it stops the base), then SIGTERM, then SIGKILL."""
+        with self.lock:
+            proc = self.proc
+            if proc is None or proc.poll() is not None:
+                return False
+            self.stopped = True
+        for sig, wait in ((signal.SIGINT, STOP_GRACE), (signal.SIGTERM, 3.0), (signal.SIGKILL, 2.0)):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            t0 = time.time()
+            while time.time() - t0 < wait:
+                if proc.poll() is not None:
+                    return True
+                time.sleep(0.1)
+        return True
+
+    def snapshot(self, since=0):
+        with self.lock:
+            lines = list(self.lines)
+            code, stopped, running = self.code, self.stopped, self.running()
+            shape = self.shape
+        res = summarize(lines, code, stopped, running)
+        res['shape'] = shape
+        res['log'] = lines[since:]
+        res['next'] = len(lines)
+        return res
+
+
+# ---------------------------------------------------------
+# Robot status (driver up? setup check ok?) and shape plans, both cached
+# ---------------------------------------------------------
+class Probe(object):
+    def __init__(self):
+        self.cache = {}
+        self.lock = threading.Lock()
+
+    def cached(self, key, ttl, fn):
+        with self.lock:
+            hit = self.cache.get(key)
+            if hit and time.time() - hit[0] < ttl:
+                return hit[1]
+        val = fn()
+        with self.lock:
+            self.cache[key] = (time.time(), val)
+        return val
+
+    @staticmethod
+    def driver_up():
+        try:
+            out = subprocess.run(['rosservice', 'list'], capture_output=True, text=True, timeout=4).stdout
+            return 'CurrentAngle' in out
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    @staticmethod
+    def setup_check():
+        try:
+            r = subprocess.run([sys.executable, os.path.join(REPO, 'arm', 'setup_status.py')],
+                               capture_output=True, text=True, timeout=15, cwd=REPO)
+            return json.loads(r.stdout.strip().splitlines()[-1])
+        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+            return {'ok': False, 'problems': ['could not read the arm'],
+                    'checks': {'gripped': False, 'probed': False, 'holding': False}}
+
+    @staticmethod
+    def plan(shape):
+        try:
+            r = subprocess.run([sys.executable, '-I', os.path.join(REPO, 'src', 'dot_shape.py'), shape, '--dry-run'],
+                               capture_output=True, text=True, timeout=15, cwd=REPO)
+            return parse_plan(r.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+
+
+JOB = Job()
+PROBE = Probe()
+EXTRA_HOSTS = []
+
+
+def status():
+    snap = JOB.snapshot(since=10 ** 9)
+    driver = PROBE.cached('driver', 3.0, PROBE.driver_up)
+    if snap['state'] == 'running':
+        setup = {'ok': True, 'problems': [], 'busy': True,      # do not talk to the arm while it draws
+                 'checks': {'gripped': True, 'probed': True, 'holding': True}}
+    elif driver:
+        setup = PROBE.cached('setup', 4.0, PROBE.setup_check)
+    else:
+        setup = {'ok': False, 'problems': ['the robot driver is not running'],
+                 'checks': {'gripped': False, 'probed': False, 'holding': False}}
+    return {'driver': driver, 'setup': setup, 'job': {k: v for k, v in snap.items() if k not in ('log', 'next')},
+            'shapes': SHAPES}
+
+
+# ---------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'ShapeUI'
+
+    def log_message(self, fmt, *args):      # keep the terminal quiet
+        pass
+
+    def _send(self, code, body, ctype='application/json'):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _guard(self):
+        if not host_ok(self.headers.get('Host'), EXTRA_HOSTS) or not origin_ok(self.headers.get('Origin'), EXTRA_HOSTS):
+            self._send(403, {'error': 'forbidden host'})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self._guard():
+            return
+        u = urlparse(self.path)
+        if u.path in ('/', '/index.html'):
+            with open(os.path.join(HERE, 'index.html'), 'rb') as f:
+                self._send(200, f.read(), 'text/html; charset=utf-8')
+        elif u.path == '/api/status':
+            self._send(200, status())
+        elif u.path == '/api/job':
+            since = int(parse_qs(u.query).get('since', ['0'])[0] or 0)
+            self._send(200, JOB.snapshot(since))
+        elif u.path == '/api/plan':
+            shape = parse_qs(u.query).get('shape', [''])[0]
+            if shape not in ALLOWED:
+                self._send(404, {'error': 'unknown shape'})
+            else:
+                self._send(200, PROBE.cached('plan-' + shape, 3600.0, lambda: PROBE.plan(shape)))
+        else:
+            self._send(404, {'error': 'not found'})
+
+    def do_POST(self):
+        if not self._guard():
+            return
+        if not (self.headers.get('Content-Type') or '').startswith('application/json'):
+            self._send(415, {'error': 'JSON only'})
+            return
+        try:
+            n = min(int(self.headers.get('Content-Length') or 0), 4096)
+            body = json.loads(self.rfile.read(n) or b'{}')
+        except ValueError:
+            self._send(400, {'error': 'bad JSON'})
+            return
+        if self.path == '/api/start':
+            if body.get('confirm') is not True:
+                self._send(400, {'error': 'the floor-clear confirmation is required'})
+                return
+            if not PROBE.driver_up():
+                self._send(409, {'error': 'the robot driver is not running'})
+                return
+            ok, msg = JOB.start(str(body.get('shape', '')))
+            self._send(200 if ok else 409, {'ok': ok, 'error': msg})
+        elif self.path == '/api/stop':
+            self._send(200, {'ok': JOB.stop()})
+        else:
+            self._send(404, {'error': 'not found'})
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Web UI for drawing shapes with dots.')
+    ap.add_argument('--host', default='127.0.0.1', help='address to listen on (default: this machine only)')
+    ap.add_argument('--port', type=int, default=8000)
+    a = ap.parse_args(argv)
+    if a.host not in ('127.0.0.1', 'localhost', '::1'):
+        EXTRA_HOSTS.append(a.host)
+        print('WARNING: listening on %s: anyone on the network who can reach this port can start the robot.' % a.host)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print('Shape UI on http://%s:%d  (Ctrl-C to quit)' % (a.host, a.port))
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        JOB.stop()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

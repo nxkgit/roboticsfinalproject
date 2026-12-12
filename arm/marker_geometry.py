@@ -214,6 +214,16 @@ SETUP_MAX_AGE_H = 24.0    # hours: a grip/probe older than this must be redone
 GRIP_READ_TOL = 8.0       # deg: live gripper angle may differ this much from the angle read after gripping
 
 
+def setup_checks(calib, now, grip_now, max_age_h=SETUP_MAX_AGE_H, tol=GRIP_READ_TOL):
+    """The three things the setup check needs, as booleans: grip done, probe done, marker still held."""
+    def fresh(key):
+        t = calib.get(key)
+        return t is not None and t <= now + 60.0 and now - t <= max_age_h * 3600.0
+    return {'gripped': 'grip' in calib and fresh('grip_time'),
+            'probed': 'pen_offset' in calib and fresh('probe_time'),
+            'holding': 'grip_read' in calib and grip_now is not None and abs(grip_now - calib['grip_read']) <= tol}
+
+
 def setup_problems(calib, now, grip_now, max_age_h=SETUP_MAX_AGE_H, tol=GRIP_READ_TOL):
     """Return a list of reasons the marker setup cannot be trusted (empty list = OK).
 

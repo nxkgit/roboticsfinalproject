@@ -194,6 +194,14 @@ class TestSetupPreflight(unittest.TestCase):
     def test_unreadable(self):
         self.assertTrue(mg.setup_problems(self.GOOD, self.NOW, None))
 
+    def test_checks_split_the_three_things(self):
+        self.assertEqual(mg.setup_checks(self.GOOD, self.NOW, 148.0), {'gripped': True, 'probed': True, 'holding': True})
+        self.assertEqual(mg.setup_checks({}, self.NOW, 148.0), {'gripped': False, 'probed': False, 'holding': False})
+        no_probe = {k: v for k, v in self.GOOD.items() if k not in ('pen_offset', 'probe_time')}
+        self.assertEqual(mg.setup_checks(no_probe, self.NOW, 148.0), {'gripped': True, 'probed': False, 'holding': True})
+        self.assertFalse(mg.setup_checks(self.GOOD, self.NOW, 30.0)['holding'])
+        self.assertFalse(mg.setup_checks(self.GOOD, self.NOW, None)['holding'])
+
     def test_future_stamp(self):
         c = dict(self.GOOD, probe_time=self.NOW + 3600)
         self.assertTrue(any('future' in p for p in mg.setup_problems(c, self.NOW, 148.0)))
