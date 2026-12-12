@@ -212,17 +212,30 @@ class TestSetupPreflight(unittest.TestCase):
 
     def test_hover_passes_the_clearance_with_servo_sag(self):
         # The real arm rests ~2 deg low on joints 2 and 3 after a move (measured). A 15 mm hover then fails the
-        # clearance check (this is what stopped a UI run); the 22 mm default passes.
+        # clearance check from a cold start; the 22 mm default passes with margin.
         po = 0.096
 
         def pose(h, sag):
             q = mg.q_to_servo(mg.solve_el((0.244 if h > 0.02 else 0.218, 0.0, h), po, math.radians(-85 if h > 0.02 else -90))) + [146.0]
             return [q[0], q[1] - sag * 2.0, q[2] - sag * 1.5, q[3] + sag * 0.5, q[4], q[5]], q
-        sagged, target = pose(0.015, 1.0)
-        with self.assertRaises(mg.PlanError):
-            mg.check_clearance(sagged, target, po, 0.0, slack=0.006)
         sagged, target = pose(0.022, 1.0)
         self.assertGreater(mg.check_clearance(sagged, target, po, 0.0, slack=0.006), 0.008)
+
+    def test_move_from_a_low_parked_pose_is_allowed_if_it_does_not_go_lower(self):
+        # Measured: after a run the arm sat at [90, 63, 18, 6, 90, 146] (tip ~9 mm up). With a 6 mm margin the pose
+        # itself fails the 8 mm rule, which used to refuse every move out of it (the UI run that would not start).
+        po = 0.096
+        parked = [90.0, 63.0, 18.0, 6.0, 90.0, 146.0]
+        up = mg.q_to_servo(mg.solve_el((0.244, 0.0, 0.022), po, math.radians(-85))) + [146.0]
+        self.assertGreater(mg.check_clearance(parked, up, po, 0.0, slack=0.006), 0.002)
+        # ... but a move that takes the tip lower than the parked pose is still refused.
+        lower = mg.q_to_servo(mg.solve_el((0.218, 0.0, 0.003), po, math.radians(-90))) + [146.0]
+        with self.assertRaises(mg.PlanError):
+            mg.check_clearance(parked, lower, po, 0.0, slack=0.006)
+        # and a pose whose margined tip is at the floor is never allowed
+        floor = mg.q_to_servo(mg.solve_el((0.218, 0.0, 0.0), po, math.radians(-90))) + [146.0]
+        with self.assertRaises(mg.PlanError):
+            mg.check_clearance(floor, floor, po, 0.0, slack=0.006)
 
     def test_future_stamp(self):
         c = dict(self.GOOD, probe_time=self.NOW + 3600)
