@@ -202,6 +202,14 @@ class TestSetupPreflight(unittest.TestCase):
         self.assertFalse(mg.setup_checks(self.GOOD, self.NOW, 30.0)['holding'])
         self.assertFalse(mg.setup_checks(self.GOOD, self.NOW, None)['holding'])
 
+    def test_low_hover_needs_the_probed_margin(self):
+        # 15 mm hover (fast dots): refused with the 20 mm unmeasured-marker margin, fine with the 6 mm probed one.
+        po = 0.096
+        a = mg.q_to_servo(mg.solve_el((0.218, 0.0, 0.015), po, -math.pi / 2)) + [150.0]
+        with self.assertRaises(mg.PlanError):
+            mg.check_clearance(a, a, po, 0.0, slack=0.02)
+        self.assertGreater(mg.check_clearance(a, a, po, 0.0, slack=0.006), 0.008)
+
     def test_future_stamp(self):
         c = dict(self.GOOD, probe_time=self.NOW + 3600)
         self.assertTrue(any('future' in p for p in mg.setup_problems(c, self.NOW, 148.0)))

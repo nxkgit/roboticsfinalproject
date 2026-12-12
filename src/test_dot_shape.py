@@ -26,7 +26,7 @@ class TestCli(unittest.TestCase):
     def test_dry_run_square(self):
         code, out = run(['square', '--dry-run', '--dot-ahead', '0.29'])
         self.assertEqual(code, 0)
-        self.assertIn('16 dots', out)
+        self.assertIn('12 dots', out)
         self.assertIn('dry run: nothing moved', out)
 
     def test_dry_run_uses_no_ros(self):

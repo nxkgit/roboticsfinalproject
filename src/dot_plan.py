@@ -126,6 +126,11 @@ def path_moves(poses, start=Pose(0.0, 0.0, 0.0)):
     return out
 
 
+def dot_seconds(hover, press_mm, descent_speed, dwell, overhead=1.0):
+    """Time for the arm to drop one dot: down, rest, up, plus about a second of waits and read-backs."""
+    return 2.0 * (hover + press_mm / 1000.0) / descent_speed + dwell + overhead
+
+
 def estimate_seconds(poses, speed, turn_rate, dot_seconds, start=Pose(0.0, 0.0, 0.0), settle=1.0):
     t = 0.0
     for turn, dist in path_moves(poses, start):

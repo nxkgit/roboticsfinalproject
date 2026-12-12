@@ -77,6 +77,7 @@ class TestSquare(unittest.TestCase):
         self.assertGreater(f[2] - f[0], 0.40)
 
     def test_time_estimate_is_positive_and_grows_with_dot_time(self):
+        self.assertAlmostEqual(dp.dot_seconds(0.015, 1.0, 0.02, 0.5), 0.032 / 0.02 + 0.5 + 1.0)
         a = dp.estimate_seconds(self.p.poses, 0.1, 0.5, 5.0)
         b = dp.estimate_seconds(self.p.poses, 0.1, 0.5, 10.0)
         self.assertGreater(a, 0)
