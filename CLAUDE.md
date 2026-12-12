@@ -7,7 +7,7 @@ the older VM/MoveIt notes below are kept for the arm-on-paper work.
 ## Current work: drawing shapes as marker dots on the floor
 `arm/marker_dot.py` (grip + probe + dot), `src/dot_shape.py` + `src/dot_plan.py` (shapes as dots), `ui/` (web page that
 picks a shape and runs the marker setup wizard). Run everything with `bash scripts/run_ui.sh`. Verified on the real
-robot: setup, line, square, triangle. Smiley and star: simulated only. See the handoff for the open items.
+robot: setup, line, square, triangle, star, smiley (user-tested 2026-12-12). See the handoff for the open items.
 
 ROS 1 Noetic (Ubuntu 20.04 VM) project for the Yahboom ROSMASTER X3 Plus (CSIS-370 Robotics).
 Read README.md first: it documents the shape-drawing package (base drives shapes, simulated with
