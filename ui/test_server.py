@@ -80,21 +80,21 @@ class TestSetupPrompts(unittest.TestCase):
         cases = [('Type YES to continue: ', 'confirm'),
                  ('Press Enter when the marker is in place and you are holding it: ', 'insert'),
                  ('   Enter = close more, d = marker is held firmly, o = reopen: ', 'grip'),
-                 ('   model z=0.034 m (+34 mm vs floor).  Enter = down 4 mm, t = marker touches floor, q = lift and quit: ', 'probe'),
+                 ('   model z=0.034 m (+34 mm vs floor).  Enter = down 4 mm, 8 = down 8 mm, t = marker touches floor, q = lift and quit: ', 'probe'),
                  ('   Backed off 2 mm. Does the marker still touch the floor? t = yes, Enter = no: ', 'refine')]
         for text, want in cases:
             self.assertEqual(ui.find_prompt(text)[0], want, text)
         self.assertEqual(ui.find_prompt('   to hand-over pose      servo error max 1.2 deg')[0], None)
 
     def test_probe_prompt_reports_the_step(self):
-        pid, m = ui.find_prompt('model z=0.010 m (+10 mm vs floor).  Enter = down 4 mm, t = marker touches floor, q = lift and quit: ')
+        pid, m = ui.find_prompt('model z=0.010 m (+10 mm vs floor).  Enter = down 4 mm, 8 = down 8 mm, t = marker touches floor, q = lift and quit: ')
         self.assertEqual((int(m.group(1)), int(m.group(2))), (10, 4))
 
     def test_every_key_maps_to_a_safe_answer(self):
         for pid, keys in ui.SETUP_KEYS.items():
             self.assertIn(pid, [p for p, _ in ui.SETUP_PROMPTS])
             for text in keys.values():
-                self.assertIn(text, ('', 'YES', 'd', 'o', 't', 'q'))
+                self.assertIn(text, ('', 'YES', 'd', 'o', 't', 'q', '8'))
 
     def test_summarize_setup(self):
         self.assertEqual(ui.summarize(['done: 1 dot(s)'], 0, False, False, 'setup')['state'], 'done')

@@ -269,6 +269,60 @@ class TestSetupPreflight(unittest.TestCase):
         self.assertEqual(arm.grip_targets[-4:], [30.0, 125.0, 135.0, 145.0])   # open, jump to 125, then 10 per press
         self.assertEqual(arm.cmd[5], 145.0)
 
+    def _probe(self, answers, hover=0.03):
+        """Run stage_probe against a fake arm; returns (saved pen offset, guess, elevation)."""
+        import json
+        import tempfile
+
+        class FakeArm(object):
+            def __init__(self, pose):
+                self.cmd = list(pose)
+
+            def move(self, target6, deg_s=None, label='move'):
+                self.cmd = list(target6)
+
+            def follow(self, qs, grip, dt, label='path'):
+                self.cmd = mg.q_to_servo(qs[-1]) + [grip]
+
+            def read(self):
+                return list(self.cmd)
+
+        a = md.parse_args(['probe', '--pen-offset', '0.09', '--hover', str(hover), '--yes'])
+        x, el = md.choose_spot(a, 0.09)
+        arm = FakeArm(mg.q_to_servo(mg.solve_el((x, 0.0, hover), 0.09, el)) + [150.0])   # already at hover
+        it = iter(answers)
+        real_input, real_calib = md.__dict__.get('input'), md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')         # never touch the real calibration
+        md.input = lambda prompt='': next(it)
+        try:
+            self.assertEqual(md.stage_probe(a, arm), 0)
+            saved = json.load(open(md.CALIB))
+        finally:
+            md.CALIB = real_calib
+            if real_input is None:
+                del md.input
+            else:
+                md.input = real_input
+        return saved['pen_offset'], el
+
+    def test_probe_result_follows_the_last_touching_height_not_the_push(self):
+        # Hover 30 mm, 4 mm steps: prompts come at z = 26, 22, 18, 14, 10, 6 mm.
+        # (a) say "touches" at 14, back off to 16 mm: not touching -> contact 14 mm.
+        off_a, el = self._probe(['', '', '', 't', ''])
+        self.assertAlmostEqual(off_a, 0.09 + 0.014 / abs(math.sin(el)), places=6)
+        # (b) push on to 6 mm, say "touches", then back off in 2 mm steps: still touching at 8 and 10, not at 12
+        #     -> contact 10 mm. The 8 mm of extra push does not end up in the saved length.
+        off_b, _ = self._probe(['', '', '', '', '', 't', 't', 't', ''])
+        self.assertAlmostEqual(off_b, 0.09 + 0.010 / abs(math.sin(el)), places=6)
+
+    def test_probe_8mm_button_lowers_8_mm_on_the_next_step(self):
+        # z = 26 after the first step; answer '8' -> next step is 8 mm -> z = 18; say "touches"; 20 mm: not touching.
+        off, el = self._probe(['8', 't', ''])
+        self.assertAlmostEqual(off, 0.09 + 0.018 / abs(math.sin(el)), places=6)
+        # without the 8 button the same two answers would stop at z = 22 mm
+        off4, _ = self._probe(['', 't', ''])
+        self.assertAlmostEqual(off4, 0.09 + 0.022 / abs(math.sin(el)), places=6)
+
     def test_grip_start_zero_steps_up_from_open(self):
         a = md.parse_args(['grip', '--grip-start', '0'])
         self.assertIsNone(a.grip_start)

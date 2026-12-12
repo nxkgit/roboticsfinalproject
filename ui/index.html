@@ -201,7 +201,7 @@ const STEPS = {
            [['enter', 'The marker is in place', '']]],
   grip: ['Close the gripper', 'The gripper starts at 125. Press <b>Close more</b> until the marker is held firmly (10° per press), or <b>It is held firmly</b> if it already is. Tug it gently: it must not slip or turn.',
          [['more', 'Close more', ''], ['firm', 'It is held firmly', 'touch'], ['reopen', 'Open it and start over', 'alt']]],
-  refine: ['Check the touch', 'The marker backed off 2 mm. Is it still touching the floor?',
+  refine: ['Check the touch', 'The marker backed off 2 mm. Is it still touching the floor? (It keeps backing off until it is not, so it does not matter how far you pushed down.)',
            [['touching', 'Yes, still touching', 'touch'], ['no', 'No, it is off the floor', '']]]
 };
 let lastPrompt = null;
@@ -215,9 +215,9 @@ async function refreshSetup(j) {
     title = 'Lower the marker to the floor';
     text = 'Each press lowers it ' + i.down_mm + ' mm' + (i.above_mm != null ? ' (about ' + i.above_mm + ' mm above where the floor should be)' : '') +
            '. Press <b>It touches the floor</b> the moment the marker tip touches.';
-    btns = [['lower', 'Lower ' + i.down_mm + ' mm', ''], ['touch', 'It touches the floor', 'touch'], ['quit', 'Lift and quit', 'alt']];
+    btns = [['lower', 'Lower ' + i.down_mm + ' mm', ''], ['lower8', 'Lower 8 mm', ''], ['touch', 'It touches the floor', 'touch'], ['quit', 'Lift and quit', 'alt']];
   } else if (full.prompt && STEPS[full.prompt]) { [title, text, btns] = STEPS[full.prompt]; }
-  const key = full.prompt + '|' + (full.prompt_info || {}).above_mm;
+  const key = full.prompt + '|' + full.prompt_seq;
   if (key !== lastPrompt) {
     lastPrompt = key;
     $('wz-title').textContent = title; $('wz-text').innerHTML = text;

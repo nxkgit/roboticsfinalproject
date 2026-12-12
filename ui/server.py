@@ -43,7 +43,7 @@ PLAN_TIME_RE = re.compile(r'about (\d+) s')
 # Prompts of arm/marker_dot.py (they end the unfinished last line of its output) and the keys the page may send.
 SETUP_PROMPTS = [
     ('refine', re.compile(r'Does the marker still touch the floor\? t = yes, Enter = no: $')),
-    ('probe', re.compile(r'\(([+-]\d+) mm vs floor\)\.\s+Enter = down (\d+) mm, t = marker touches floor, q = lift and quit: $')),
+    ('probe', re.compile(r'\(([+-]\d+) mm vs floor\)\.\s+Enter = down (\d+) mm, 8 = down 8 mm, t = marker touches floor, q = lift and quit: $')),
     ('grip', re.compile(r'Enter = close more, d = marker is held firmly, o = reopen: $')),
     ('insert', re.compile(r'Press Enter when the marker is in place and you are holding it: $')),
     ('confirm', re.compile(r'Type YES to continue: $')),
@@ -52,7 +52,7 @@ SETUP_KEYS = {          # prompt id -> {key sent by the page: text written to th
     'confirm': {'yes': 'YES'},
     'insert': {'enter': ''},
     'grip': {'more': '', 'firm': 'd', 'reopen': 'o'},
-    'probe': {'lower': '', 'touch': 't', 'quit': 'q'},
+    'probe': {'lower': '', 'lower8': '8', 'touch': 't', 'quit': 'q'},
     'refine': {'touching': 't', 'no': ''},
 }
 
@@ -157,6 +157,7 @@ class Job(object):
         self.partial = ''
         self.prompt = None          # id of the prompt the setup is waiting at
         self.prompt_info = {}
+        self.prompt_seq = 0         # counts prompts, so the page can tell two asks of the same question apart
         self.code = None
         self.stopped = False
         self.started = None
@@ -187,7 +188,7 @@ class Job(object):
             if self.running():
                 return False, 'something is already running'
             self._spawn('setup', [sys.executable, '-u', os.path.join(REPO, 'arm', 'marker_dot.py'), 'all',
-                                  '--pen-offset', '0.09', '--hover', '0.04'])
+                                  '--pen-offset', '0.09', '--hover', '0.03'])
             return True, ''
 
     def send(self, key):
@@ -228,6 +229,8 @@ class Job(object):
                 self.partial = rest
                 if self.kind == 'setup':
                     pid, m = find_prompt(rest)
+                    if pid and not self.prompt:
+                        self.prompt_seq += 1
                     self.prompt = pid
                     self.prompt_info = {'above_mm': int(m.group(1)), 'down_mm': int(m.group(2))} if pid == 'probe' else {}
             if log:
@@ -267,11 +270,12 @@ class Job(object):
         with self.lock:
             lines = list(self.lines)
             code, stopped, running = self.code, self.stopped, self.running()
-            shape, kind, prompt, info = self.shape, self.kind, self.prompt, dict(self.prompt_info)
+            shape, kind, prompt, info, seq = self.shape, self.kind, self.prompt, dict(self.prompt_info), self.prompt_seq
         res = summarize(lines, code, stopped, running, kind)
         res['shape'] = shape
         res['prompt'] = prompt
         res['prompt_info'] = info
+        res['prompt_seq'] = seq
         res['log'] = lines[since:]
         res['next'] = len(lines)
         return res

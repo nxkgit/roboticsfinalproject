@@ -297,29 +297,35 @@ def stage_probe(a, arm):
     grip = arm.cmd[5]
     contact = None
     z_lowest = a.floor_z - 0.06      # the model may go below the floor: the real marker is shorter than assumed
+    step_mm = a.probe_step
     try:
         while z > z_lowest:
-            z_next = z - a.probe_step / 1000.0
+            z_next = z - step_mm / 1000.0
             qs = mg.vertical_path(x, 0.0, z, z_next, a.pen_offset, q, step=0.002, elevation=el)
             arm.follow(qs, grip, 0.002 / a.descent_speed, label='z=%.3f' % z_next)
             q, z = qs[-1], z_next
-            ans = input('   model z=%.3f m (%+.0f mm vs floor).  Enter = down %.0f mm, t = marker touches floor, '
+            ans = input('   model z=%.3f m (%+.0f mm vs floor).  Enter = down %.0f mm, 8 = down 8 mm, t = marker touches floor, '
                         'q = lift and quit: ' % (z, (z - a.floor_z) * 1000, a.probe_step)).strip().lower()
             if ans == 't':
                 contact = z
-                if a.probe_step > 2.0:
-                    # a 4 mm step may have pressed up to 4 mm into the floor: back off 2 mm and ask again, so the
-                    # result is as exact as with 2 mm steps and the marker is not left pressed down
+                # The marker may have been pushed into the floor (a 4 or 8 mm step, or an extra jump to be sure it
+                # presses). Back off 2 mm at a time until it no longer touches: the last z that still touched is the
+                # contact height, whatever the push was. (Pressing more for drawing is the --press setting.)
+                for _ in range(8):
                     zb = z + 0.002
+                    if zb > a.floor_z + a.hover:
+                        break
                     qs = mg.vertical_path(x, 0.0, z, zb, a.pen_offset, q, step=0.002, elevation=el)
                     arm.follow(qs, grip, 0.002 / a.descent_speed, label='back off 2 mm')
                     q, z = qs[-1], zb
                     again = input('   Backed off 2 mm. Does the marker still touch the floor? t = yes, Enter = no: ').strip().lower()
-                    if again == 't':
-                        contact = zb
+                    if again != 't':
+                        break
+                    contact = zb
                 break
             if ans == 'q':
                 break
+            step_mm = 8.0 if ans == '8' else a.probe_step
     except (mg.PlanError, RuntimeError) as e:
         print('stopped lowering: %s' % e)
     qs = mg.vertical_path(x, 0.0, z, a.floor_z + a.hover, a.pen_offset, q, step=0.002, elevation=el)
