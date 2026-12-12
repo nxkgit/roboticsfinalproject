@@ -346,7 +346,7 @@ the reasons if not): `bash ~/run_setup.sh` once, valid for 24 h while the grippe
 
 The tick box replaces the `YES` prompt (the UI passes `--yes`); all other `dot_shape.py` safety checks still run.
 The server listens on 127.0.0.1 only, accepts JSON POSTs from its own origin only, and draws only the shapes listed
-in `SHAPES` in `ui/server.py` (add a shape there and an icon in `index.html`). Sizes: square and triangle 0.30 m,
+in `SHAPES` in `ui/server.py` (add a shape there and an icon in `index.html`). All four shapes were drawn on the real robot (2026-12-12). Sizes: square and triangle 0.30 m,
 smiley and star 0.36 m; the floor each needs is shown on its card (about 0.9 x 0.9 m for smiley and star).
 
 The page also has a **Re-run marker setup** button: a step-by-step panel (move to hand-over pose, put the marker in,

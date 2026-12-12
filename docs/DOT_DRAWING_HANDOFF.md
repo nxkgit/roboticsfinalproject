@@ -5,12 +5,13 @@ the files; this document records what the code cannot tell you: the state, the m
 and the mistakes already made.
 
 ## What works (verified on the real robot, run on the Jetson in the robot, local ROS master)
-- Marker setup (grip + probe), the line shape, square and triangle drawn from the web page, dots reach the floor.
-- Smiley face and star: planned, unit-tested and simulated (base only), **not yet drawn on the floor**. A real star run
-  on 2026-12-12 reached dot 10/10 and then stopped with `servo read-back failed 20 times in a row`; the cause was not
-  investigated (the user was changing the press depth and aborting at the same time). Draw both again and count the dots.
-- **The press depth was never verified at its final value.** `--press` is 7 mm (between 6 mm, which still missed some
-  dots, and 9 mm, which marks but is too deep for the marker). Whoever runs first: count the missing dots on a square.
+- Marker setup (grip + probe), the line shape, square, triangle, **star and smiley face** drawn from the web page, dots reach
+  the floor. The user tested star and smiley on the real robot after the press depth was set to 7 mm and reported that
+  they work (2026-12-12; no per-dot count was recorded).
+- `--press` is 7 mm (between 6 mm, which still missed some dots, and 9 mm, which marks but is too deep for the marker).
+  If dots go missing after a marker, floor or arm change, re-run `arm/press_ladder.py`.
+- One earlier star run (while the press depth was still being changed and the user was aborting) stopped at dot 10/10 with
+  `servo read-back failed 20 times in a row`. Later runs worked; the cause was never found.
 - Unit tests: `cd arm && python3 -m unittest discover -p 'test_*.py'`, same in `src` and `ui` (127 tests, no ROS needed).
 
 ## Run it (one terminal)
@@ -82,10 +83,11 @@ Page flow: **Re-run marker setup** (wizard) -> pick a shape, tick "floor is clea
   drawer only; see the README "Shape format".
 
 ## Suggested next steps
-1. Draw square, triangle, star, smiley from the page at press 7 mm; count missing dots; adjust `--press` by 1 mm if needed.
+1. After any new marker setup, draw one shape and count missing dots; adjust `--press` by 1 mm if needed (square, triangle,
+   star and smiley all worked at 7 mm on 2026-12-12).
 2. Make the "still holding" check stronger: a held marker stalls the fingers 6-9 deg below the command (141-144 for 150) while fingers with nothing between them read
    the command; today the 8 deg tolerance around `grip_read` cannot tell them apart if `grip_read` was saved without the marker.
-3. Investigate `servo read-back failed 20 times in a row` (star, dot 10/10): wrist servo answering -1 under load?
+3. If `servo read-back failed 20 times in a row` comes back (seen once, star dot 10/10): wrist servo answering -1 under load?
 4. Speed (user's target 30-60 s per shape): square about 90 s, smiley about 110 s, star about 90 s. Ideas not done:
    overlap arm and base moves, continuous-line drawing, fewer dots.
 5. A press-depth control on the page, and an automatic one-dot test drop before a shape.
