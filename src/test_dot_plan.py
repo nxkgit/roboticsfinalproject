@@ -86,7 +86,7 @@ class TestSquare(unittest.TestCase):
 
 class TestOtherShapes(unittest.TestCase):
     def test_every_predefined_shape_plans(self):
-        for name in ('line', 'square', 'rectangle', 'triangle', 'circle', 'star', 'figure8', 'heart', 'zigzag'):
+        for name in ('line', 'square', 'rectangle', 'triangle', 'circle', 'star', 'figure8', 'heart', 'zigzag', 'smiley'):
             p = dp.plan_dots(sg.load_shape(name, SHAPES), 0.40, 0.10, AHEAD)
             self.assertGreater(len(p.dots), 2, name)
             for d, pose in zip(p.dots, p.poses):
@@ -98,6 +98,94 @@ class TestOtherShapes(unittest.TestCase):
         for a, b in zip(p.dots, p.dots[1:]):
             chord = math.atan2(b.y - a.y, b.x - a.x)
             self.assertLess(abs(sg.wrap_angle(chord - a.heading)), 0.6)
+
+
+class TestStrokes(unittest.TestCase):
+    """Shapes with several strokes (`move` / `dot` segments), like the smiley face."""
+
+    def test_split_strokes(self):
+        spec = {'start': [0, 0], 'segments': [
+            {'type': 'line', 'to': [1, 0]}, {'type': 'line', 'to': [1, 1]},
+            {'type': 'move', 'to': [5, 5]}, {'type': 'dot'},
+            {'type': 'move', 'to': [7, 5]}, {'type': 'line', 'to': [8, 5]}]}
+        st = dp.split_strokes(spec)
+        self.assertEqual([k for k, _ in st], ['line', 'dot', 'line'])
+        self.assertEqual(st[0][1]['start'], [0, 0])
+        self.assertEqual(len(st[0][1]['segments']), 2)
+        self.assertEqual(st[1][1], (5.0, 5.0))
+        self.assertEqual(st[2][1]['start'], [7.0, 5.0])
+
+    def test_a_dot_continues_the_stroke_from_that_point(self):
+        spec = {'start': [0, 0], 'segments': [{'type': 'line', 'to': [1, 0]}, {'type': 'dot'}, {'type': 'line', 'to': [2, 0]}]}
+        st = dp.split_strokes(spec)
+        self.assertEqual([k for k, _ in st], ['line', 'dot', 'line'])
+        self.assertEqual(st[1][1], (1.0, 0.0))
+        self.assertEqual(st[2][1]['start'], [1.0, 0.0])
+
+    def test_moves_drop_no_dots_between_strokes(self):
+        spec = {'start': [0, 0], 'segments': [{'type': 'line', 'to': [1, 0]}, {'type': 'move', 'to': [5, 0]}, {'type': 'line', 'to': [6, 0]}]}
+        p = dp.plan_dots(spec, 0.60, 0.10, AHEAD)
+        xs = sorted(round(d.x - p.dots[0].x, 3) for d in p.dots)
+        self.assertFalse(any(0.11 < x < 0.49 for x in xs), xs)     # nothing in the gap between the strokes
+        self.assertFalse(p.closed)
+
+    def test_single_stroke_shapes_are_unchanged(self):
+        p = dp.plan_dots(square(), 0.40, 0.10, AHEAD)
+        self.assertEqual(len(p.dots), 16)
+        self.assertTrue(p.closed)
+
+
+class TestSmiley(unittest.TestCase):
+    def setUp(self):
+        self.spec = sg.load_shape('smiley', SHAPES)
+        self.size, self.spacing = self.spec['dot_size'], self.spec['dot_spacing']
+        self.p = dp.plan_dots(self.spec, self.size, self.spacing, 0.244)
+        self.scale = self.size / 2.0                                   # the face is the longest side: diameter 2 units
+        self.face = [d for d in self.p.dots if d.side == 0]
+        self.cx = sum(d.x for d in self.face) / len(self.face)
+        self.cy = sum(d.y for d in self.face) / len(self.face)
+
+    def test_defaults_come_from_the_file(self):
+        self.assertEqual((self.size, self.spacing), (0.36, 0.12))
+
+    def test_face_is_a_ring_of_dots(self):
+        self.assertEqual(len(self.face), 10)
+        for d in self.face:
+            self.assertAlmostEqual(math.hypot(d.x - self.cx, d.y - self.cy), self.scale, delta=0.004)
+
+    def test_two_eyes_and_a_smile_inside_the_face(self):
+        rest = [d for d in self.p.dots if d.side != 0]
+        self.assertEqual(len(rest), 2 + 4)                             # 2 eyes, 4 mouth dots
+        for d in rest:
+            self.assertLess(math.hypot(d.x - self.cx, d.y - self.cy), self.scale * 0.8)
+        eyes = [d for d in rest if d.side in (1, 2)]
+        self.assertEqual(len(eyes), 2)
+        self.assertAlmostEqual(math.hypot(eyes[0].x - eyes[1].x, eyes[0].y - eyes[1].y), 0.70 * self.scale, delta=0.002)
+
+    def test_upright_for_someone_behind_the_robot(self):
+        """Shape up (+y) points away from the robot (+x): eyes are further ahead than the mouth, the mouth curves down."""
+        rest = [d for d in self.p.dots if d.side != 0]
+        eyes_x = [d.x for d in rest if d.side in (1, 2)]
+        mouth = [d for d in rest if d.side == 3]
+        self.assertGreater(min(eyes_x), max(d.x for d in mouth) - 1e-9)
+        ends = (mouth[0], mouth[-1])
+        mid = min(mouth, key=lambda d: abs(d.y - (ends[0].y + ends[1].y) / 2))
+        self.assertLess(mid.x, min(ends[0].x, ends[1].x) + 0.012)       # the middle of the smile sits lowest (smallest x)
+
+    def test_face_is_ahead_of_the_robot_start(self):
+        self.assertAlmostEqual(self.cx, self.scale, delta=0.02)      # the centre is one radius ahead of the first dot
+
+
+class TestStar(unittest.TestCase):
+    def test_ten_dots_one_per_vertex_and_lies_ahead(self):
+        spec = sg.load_shape('star', SHAPES)
+        p = dp.plan_dots(spec, spec['dot_size'], spec['dot_spacing'], 0.244)
+        self.assertEqual(len(p.dots), 10)
+        self.assertTrue(p.closed)
+        cx = sum(d.x for d in p.dots) / 10
+        self.assertGreater(cx, 0.2)
+        top = max(p.dots, key=lambda d: d.x)                             # the top point of the star points away from the robot
+        self.assertAlmostEqual(top.y, sum(d.y for d in p.dots) / 10, delta=0.02)
 
 
 class TestRefusals(unittest.TestCase):

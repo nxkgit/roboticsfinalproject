@@ -28,7 +28,8 @@ from urllib.parse import urlparse, parse_qs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..'))
-SHAPES = [{'id': 'square', 'label': 'Square'}, {'id': 'triangle', 'label': 'Triangle'}]
+SHAPES = [{'id': 'square', 'label': 'Square'}, {'id': 'triangle', 'label': 'Triangle'},
+          {'id': 'smiley', 'label': 'Smiley face'}, {'id': 'star', 'label': 'Star'}]
 ALLOWED = {s['id'] for s in SHAPES}
 LOG_PATH = os.path.expanduser('~/ros_logs/ui_last.log')
 MAX_LINES = 2000

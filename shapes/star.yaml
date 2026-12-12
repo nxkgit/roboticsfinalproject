@@ -1,15 +1,18 @@
-# shapes/star.yaml — 10-vertex star outline
+# shapes/star.yaml — 10-vertex star outline, starts at the bottom-left outer vertex and runs counter-clockwise
 # outer vertices: radius 1 at 90 + 72k deg; inner vertices: radius 0.382 at 126 + 72k deg
 name: star
-start: [0.0, 1.0]                  # top outer vertex
+dot_size: 0.36                     # dot drawer defaults: one dot per vertex (edges are ~0.14 m), 10 dots
+dot_spacing: 0.15
+rotate_deg: -90                    # shape up (+y) points away from the robot (+x), upright for someone standing behind it
+start: [-0.587785, -0.809017]      # bottom-left outer vertex, so the star lies ahead of the robot
 segments:
-  - {type: line, to: [-0.224534, 0.309044]}
-  - {type: line, to: [-0.951057, 0.309017]}
-  - {type: line, to: [-0.363304, -0.118044]}
-  - {type: line, to: [-0.587785, -0.809017]}
   - {type: line, to: [0.0, -0.382]}
   - {type: line, to: [0.587785, -0.809017]}
   - {type: line, to: [0.363304, -0.118044]}
   - {type: line, to: [0.951057, 0.309017]}
   - {type: line, to: [0.224534, 0.309044]}
   - {type: line, to: [0.0, 1.0]}
+  - {type: line, to: [-0.224534, 0.309044]}
+  - {type: line, to: [-0.951057, 0.309017]}
+  - {type: line, to: [-0.363304, -0.118044]}
+  - {type: line, to: [-0.587785, -0.809017]}

@@ -73,8 +73,8 @@ class TestJobRules(unittest.TestCase):
         ok, msg = ui.Job().start('star; rm -rf /')
         self.assertFalse(ok)
 
-    def test_only_square_and_triangle(self):
-        self.assertEqual(ui.ALLOWED, {'square', 'triangle'})
+    def test_only_the_listed_shapes(self):
+        self.assertEqual(ui.ALLOWED, {'square', 'triangle', 'smiley', 'star'})
 
 
 class TestSetupPrompts(unittest.TestCase):

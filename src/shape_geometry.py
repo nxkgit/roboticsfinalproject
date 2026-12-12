@@ -24,7 +24,10 @@ import yaml
 Waypoint = namedtuple('Waypoint', 'x y stop')          # meters; stop=True => settle here
 FitResult = namedtuple('FitResult', 'ok scale offset reason')
 
-SEGMENT_TYPES = ('line', 'arc')
+# line/arc draw. For the dot drawer (dot_plan.py) a shape may have several strokes: `move` travels to a point
+# without drawing and starts a new stroke there; `dot` drops one dot at the current point (an eye). The older
+# continuous-line drawer treats `move` as a plain straight segment and `dot` as nothing.
+SEGMENT_TYPES = ('line', 'arc', 'move', 'dot')
 
 
 # ---------------------------------------------------------
@@ -47,10 +50,13 @@ def load_shape(name_or_path, shapes_dir):
     for i, seg in enumerate(spec['segments']):
         if seg.get('type') not in SEGMENT_TYPES:
             raise ValueError('%s segment %d: unknown type %r' % (path, i, seg.get('type')))
-        if seg['type'] == 'line' and 'to' not in seg:
-            raise ValueError('%s segment %d: line needs "to"' % (path, i))
+        if seg['type'] in ('line', 'move') and 'to' not in seg:
+            raise ValueError('%s segment %d: %s needs "to"' % (path, i, seg['type']))
         if seg['type'] == 'arc' and ('center' not in seg or 'sweep_deg' not in seg):
             raise ValueError('%s segment %d: arc needs "center" and "sweep_deg"' % (path, i))
+    for key in ('dot_size', 'dot_spacing', 'rotate_deg'):             # optional, used by the dot drawer (dot_plan.py)
+        if key in spec:
+            spec[key] = float(spec[key])
     spec.setdefault('name', os.path.splitext(os.path.basename(path))[0])
     return spec
 
@@ -67,8 +73,10 @@ def densify(spec, max_chord):
     x, y = spec['start']
     wps = [Waypoint(x, y, True)]
     for seg in spec['segments']:
-        if seg['type'] == 'line':
+        if seg['type'] in ('line', 'move'):
             x, y = float(seg['to'][0]), float(seg['to'][1])
+            wps.append(Waypoint(x, y, True))
+        elif seg['type'] == 'dot':
             wps.append(Waypoint(x, y, True))
         else:
             cx, cy = float(seg['center'][0]), float(seg['center'][1])
@@ -96,9 +104,9 @@ def transform_spec(spec, scale, offset):
     out['segments'] = []
     for seg in spec['segments']:
         seg = dict(seg)
-        if seg['type'] == 'line':
+        if seg['type'] in ('line', 'move'):
             seg['to'] = tf(seg['to'])
-        else:
+        elif seg['type'] == 'arc':
             seg['center'] = tf(seg['center'])
         out['segments'].append(seg)
     return out
@@ -109,8 +117,10 @@ def _extent(spec):
     x, y = spec['start']
     ext = max(abs(x), abs(y))
     for seg in spec['segments']:
-        if seg['type'] == 'line':
+        if seg['type'] in ('line', 'move'):
             x, y = seg['to']
+        elif seg['type'] == 'dot':
+            pass
         else:
             cx, cy = seg['center']
             r = math.hypot(x - cx, y - cy)

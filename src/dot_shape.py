@@ -51,8 +51,10 @@ class AbortRun(Exception):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description='Draw a shape as dots: drive, stop, drop a dot, repeat.')
     ap.add_argument('shape', nargs='?', default='square', help='name in shapes/ or a YAML path (default square)')
-    ap.add_argument('--size', type=float, default=0.30, help='longest side of the shape in metres (default 0.30)')
-    ap.add_argument('--spacing', type=float, default=0.10, help='distance between dots along the shape (m)')
+    ap.add_argument('--size', type=float, default=None,
+                    help='longest side of the shape in metres (default: the shape file\'s dot_size, else 0.30)')
+    ap.add_argument('--spacing', type=float, default=None,
+                    help='distance between dots along the shape (m) (default: the shape file\'s dot_spacing, else 0.10)')
     ap.add_argument('--dot-ahead', type=float, default=None,
                     help='how far ahead of the base the arm drops the dot (m); default: the arm spot for the saved pen offset')
     ap.add_argument('--robot-radius', type=float, default=0.15, help='half the chassis diagonal (m), for the floor area estimate')
@@ -280,6 +282,8 @@ def main(argv=None):
     except Exception as e:  # noqa: BLE001
         print('cannot load shape %s: %s' % (a.shape, e))
         return 1
+    a.size = a.size if a.size is not None else float(spec.get('dot_size', 0.30))
+    a.spacing = a.spacing if a.spacing is not None else float(spec.get('dot_spacing', 0.10))
     ok, msg = resolve_geometry(a)
     if not ok:
         if a.dry_run and a.dot_ahead is None:
