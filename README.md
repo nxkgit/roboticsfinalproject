@@ -314,3 +314,20 @@ then `python3 src/dot_shape.py square --no-arm --yes`.
 Safety: base capped at 0.15 m/s and 0.6 rad/s, odometry watchdog, per-move timeout, zero Twist on every exit,
 `YES` prompt. Never run the base without checking the floor area printed by the dry run. The base pose comes
 from odometry, so dot positions drift with it; closure error of the square is the measure of that.
+
+## Shape picker web UI (square, triangle)
+
+`bash ~/run_ui.sh` makes sure the robot driver is up, starts `ui/server.py` and opens `http://127.0.0.1:8000`.
+Pick a shape, tick "floor is clear / hand near the power switch", press Draw; progress shows as dot n of N and
+a big STOP sends Ctrl-C to the script (the base stops). The page needs the marker setup done first (it shows
+the reasons if not): `bash ~/run_setup.sh` once, valid for 24 h while the gripper still holds the marker.
+
+| File | Purpose |
+|---|---|
+| `ui/server.py` | Standard-library HTTP server; runs `src/dot_shape.py <shape> --yes` as one subprocess at a time |
+| `ui/index.html` | The page (no outside resources, works offline) |
+| `arm/setup_status.py` | Read-only arm check (same as the preflight) printed as JSON for the page |
+
+The tick box replaces the `YES` prompt (the UI passes `--yes`); all other `dot_shape.py` safety checks still run.
+The server listens on 127.0.0.1 only, accepts JSON POSTs from its own origin only, and draws only the shapes listed
+in `SHAPES` in `ui/server.py` (add a shape there and an icon in `index.html`).
