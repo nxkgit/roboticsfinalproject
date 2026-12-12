@@ -102,6 +102,26 @@ class TestSetupPrompts(unittest.TestCase):
         self.assertEqual(ui.summarize(['no touch recorded; the marker is back at hover.'], 1, False, False, 'setup')['state'], 'failed')
 
 
+class TestPromptsMatchTheScript(unittest.TestCase):
+    """The server recognises the setup's prompts by their wording. If arm/marker_dot.py changes a prompt and
+    server.py does not, the page waits forever. This reads every input() prompt from the script and checks it."""
+
+    def test_every_prompt_in_marker_dot_is_recognised(self):
+        import ast
+        src = open(os.path.join(ui.REPO, 'arm', 'marker_dot.py')).read()
+        found = []
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.Call) and getattr(node.func, 'id', '') == 'input' and node.args:
+                arg = node.args[0]
+                fmt = arg.left if isinstance(arg, ast.BinOp) else arg
+                self.assertIsInstance(fmt, ast.Constant, 'prompt must be a literal so the server can match it')
+                text = re.sub(r'%[-+0-9.]*[dfsg]', '10', fmt.value)
+                found.append(text)
+        self.assertGreaterEqual(len(found), 5)
+        for text in found:
+            self.assertIsNotNone(ui.find_prompt(text)[0], 'the server does not recognise this prompt: %r' % text)
+
+
 class TestArmLock(unittest.TestCase):
     def test_setup_check_does_not_read_the_arm_while_a_run_is_going(self):
         calls = []
