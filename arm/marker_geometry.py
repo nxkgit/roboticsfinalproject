@@ -185,6 +185,11 @@ def check_clearance(servo_a, servo_b, pen_offset, floor_z, slack=0.02, min_clear
     """Refuse a free (joint-space) move whose tip could reach the floor, even if the marker
     is `slack` m longer than `pen_offset`. Raises PlanError with the numbers."""
     low = min_tip_height(servo_a, servo_b, pen_offset + slack) - floor_z
+    start = min_tip_height(servo_a, servo_a, pen_offset + slack) - floor_z
+    if low < min_clear and low > 0.002 and low >= start - 0.0005:
+        # The arm is already parked this low (e.g. left at hover by the last run); a move that never takes the tip
+        # lower than where it is now adds no risk, and refusing it would leave the arm stuck there.
+        return low
     if low < min_clear:
         raise PlanError('this move could put the marker tip %.0f mm from the floor (need %.0f mm even '
                         'if the marker is %.0f mm longer than assumed)' % (low * 1000, min_clear * 1000, slack * 1000))
