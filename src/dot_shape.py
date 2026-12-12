@@ -66,7 +66,9 @@ def parse_args(argv=None):
     ap.add_argument('--cmd-vel-topic', default='/cmd_vel')
     # passed to the arm routines
     ap.add_argument('--pen-offset', type=float, default=None, help='marker offset (m); default: saved by the probe')
-    ap.add_argument('--hover', type=float, default=0.015, help='marker height above the floor between dots (m)')
+    ap.add_argument('--hover', type=float, default=0.022,
+                    help='marker height above the floor between dots (m); the arm rests ~6 mm below the commanded height '
+                         '(servo sag), so 0.015 fails the clearance check')
     ap.add_argument('--descent-speed', type=float, default=0.02, help='marker lowering/raising speed m/s (capped at 0.02)')
     ap.add_argument('--press', type=float, default=1.0)
     ap.add_argument('--dwell', type=float, default=0.5, help='seconds the marker rests on the floor')

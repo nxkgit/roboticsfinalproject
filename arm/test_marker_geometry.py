@@ -210,6 +210,20 @@ class TestSetupPreflight(unittest.TestCase):
             mg.check_clearance(a, a, po, 0.0, slack=0.02)
         self.assertGreater(mg.check_clearance(a, a, po, 0.0, slack=0.006), 0.008)
 
+    def test_hover_passes_the_clearance_with_servo_sag(self):
+        # The real arm rests ~2 deg low on joints 2 and 3 after a move (measured). A 15 mm hover then fails the
+        # clearance check (this is what stopped a UI run); the 22 mm default passes.
+        po = 0.096
+
+        def pose(h, sag):
+            q = mg.q_to_servo(mg.solve_el((0.244 if h > 0.02 else 0.218, 0.0, h), po, math.radians(-85 if h > 0.02 else -90))) + [146.0]
+            return [q[0], q[1] - sag * 2.0, q[2] - sag * 1.5, q[3] + sag * 0.5, q[4], q[5]], q
+        sagged, target = pose(0.015, 1.0)
+        with self.assertRaises(mg.PlanError):
+            mg.check_clearance(sagged, target, po, 0.0, slack=0.006)
+        sagged, target = pose(0.022, 1.0)
+        self.assertGreater(mg.check_clearance(sagged, target, po, 0.0, slack=0.006), 0.008)
+
     def test_future_stamp(self):
         c = dict(self.GOOD, probe_time=self.NOW + 3600)
         self.assertTrue(any('future' in p for p in mg.setup_problems(c, self.NOW, 148.0)))
