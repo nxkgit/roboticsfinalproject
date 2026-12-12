@@ -50,7 +50,7 @@ def parse_args(argv=None):
                     help='marker angle below horizontal, degrees (90 = vertical); default: best spot')
     ap.add_argument('--count', type=int, default=1, help='dots to leave in the dot stage')
     ap.add_argument('--dwell', type=float, default=2.0, help='seconds the marker rests on the floor')
-    ap.add_argument('--press', type=float, default=1.0, help='mm to push past the probed touch point (keep tiny)')
+    ap.add_argument('--press', type=float, default=6.0, help='mm to push past the probed touch point; 1 mm and 3 mm left no mark at the drawing spot, so press well past it')
     ap.add_argument('--grip-open', type=float, default=30.0, help='gripper servo angle when open (30-180)')
     ap.add_argument('--grip-closed', type=float, default=180.0, help='gripper servo angle limit when closing')
     ap.add_argument('--grip-start', type=float, default=125.0,
