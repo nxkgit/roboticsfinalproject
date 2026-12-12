@@ -128,7 +128,9 @@ class Arm(object):
         self.cmd = self.read()
 
     def read(self):
-        return mg.read_valid(lambda: [float(v) for v in self.srv('').angles])
+        # A servo that does not answer on the serial bus reads -1. The wrist servo often needs a moment
+        # after a move, so retry for about 3 s (20 x 0.15 s); a servo that stays dead still stops the run.
+        return mg.read_valid(lambda: [float(v) for v in self.srv('').angles], tries=20, wait=0.15)
 
     def send(self, servo6, dt):
         m = self.ArmJoint()

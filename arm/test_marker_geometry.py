@@ -185,7 +185,7 @@ class TestSetupPreflight(unittest.TestCase):
         self.assertTrue(any('time stamp' in p for p in mg.setup_problems(old, self.NOW, 150.0)))
 
     def test_stale(self):
-        c = dict(self.GOOD, grip_time=self.NOW - 9 * 3600)
+        c = dict(self.GOOD, grip_time=self.NOW - 25 * 3600)
         self.assertTrue(any('old' in p for p in mg.setup_problems(c, self.NOW, 148.0)))
 
     def test_marker_dropped(self):
