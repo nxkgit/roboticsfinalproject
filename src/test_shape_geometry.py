@@ -113,10 +113,32 @@ class TestFit(unittest.TestCase):
     def test_star_vertices(self):
         spec = load('star')
         self.assertEqual(len(spec['segments']), 10)
-        self.assertEqual(spec['start'], [0.0, 1.0])
+        self.assertEqual(spec['start'], [-0.587785, -0.809017])         # bottom-left outer vertex
         for i, seg in enumerate(spec['segments'][:-1]):
             r = math.hypot(*seg['to'])
             self.assertAlmostEqual(r, 0.382 if i % 2 == 0 else 1.0, places=4)
+
+
+class TestStrokeSegments(unittest.TestCase):
+    def test_move_and_dot_are_accepted_and_densify(self):
+        spec = {'start': [0.0, 0.0], 'segments': [{'type': 'line', 'to': [1.0, 0.0]}, {'type': 'move', 'to': [3.0, 0.0]}, {'type': 'dot'}]}
+        pts = [(w.x, w.y) for w in sg.densify(spec, 0.1)]
+        self.assertEqual(pts, [(0.0, 0.0), (1.0, 0.0), (3.0, 0.0), (3.0, 0.0)])
+        self.assertEqual(sg.spec_bbox(spec), (0.0, 0.0, 3.0, 0.0))
+        t = sg.transform_spec(spec, 2.0, (1.0, 1.0))
+        self.assertEqual(t['segments'][1]['to'], [7.0, 1.0])
+
+    def test_a_move_without_a_target_is_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, 'bad.yaml'), 'w').write('start: [0, 0]\nsegments:\n  - {type: move}\n')
+            with self.assertRaises(ValueError):
+                sg.load_shape('bad', d)
+
+    def test_smiley_loads(self):
+        spec = sg.load_shape('smiley', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'shapes'))
+        self.assertEqual([s['type'] for s in spec['segments']], ['arc', 'move', 'dot', 'move', 'dot', 'move', 'arc'])
+        self.assertEqual(spec['rotate_deg'], -90.0)
 
 
 class TestFrames(unittest.TestCase):

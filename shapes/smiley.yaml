@@ -1,0 +1,16 @@
+# shapes/smiley.yaml — smiley face, drawn as separate strokes for the dot drawer (src/dot_plan.py):
+# face outline (circle radius 1), then `move` + `dot` for each eye, then `move` to the mouth and a smile arc.
+# Eyes at (+-0.35, 0.30); the mouth is the lower arc of a radius-0.6 circle centred (0, 0.05), 205 to 335 degrees.
+name: smiley
+dot_size: 0.36                       # dot drawer defaults: a little larger than the 0.30 m basics so the features read
+dot_spacing: 0.12
+rotate_deg: -90                    # shape up (+y) points away from the robot (+x), upright for someone standing behind it
+start: [0.0, -1.0]                 # bottom of the face
+segments:
+  - {type: arc, center: [0.0, 0.0], sweep_deg: 360}      # face outline, counter-clockwise, ends where it began
+  - {type: move, to: [0.35, 0.30]}                        # right eye
+  - {type: dot}
+  - {type: move, to: [-0.35, 0.30]}                       # left eye
+  - {type: dot}
+  - {type: move, to: [-0.543785, -0.203571]}              # left end of the smile
+  - {type: arc, center: [0.0, 0.05], sweep_deg: 130}      # smile, counter-clockwise through the bottom

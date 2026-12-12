@@ -237,6 +237,174 @@ class TestSetupPreflight(unittest.TestCase):
         with self.assertRaises(mg.PlanError):
             mg.check_clearance(floor, floor, po, 0.0, slack=0.006)
 
+    def test_grip_starts_at_125_then_steps_10(self):
+        import tempfile
+
+        class FakeArm(object):
+            def __init__(self):
+                self.cmd = [90.0] * 5 + [30.0]
+                self.grip_targets = []
+
+            def move(self, target6, deg_s=None, label='move'):
+                self.cmd = list(target6)
+                self.grip_targets.append(target6[5])
+
+            def read(self):
+                return list(self.cmd)
+
+        answers = iter(['', '', '', 'd'])           # marker in place, close more, close more, firm
+        real_input, real_calib = md.__dict__.get('input'), md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')   # never touch the real calibration
+        md.input = lambda prompt='': next(answers)
+        try:
+            arm = FakeArm()
+            a = md.parse_args(['grip', '--yes'])
+            self.assertEqual(md.stage_grip(a, arm), 0)
+        finally:
+            md.CALIB = real_calib
+            if real_input is None:
+                del md.input
+            else:
+                md.input = real_input
+        self.assertEqual(arm.grip_targets[-4:], [30.0, 125.0, 135.0, 145.0])   # open, jump to 125, then 10 per press
+        self.assertEqual(arm.cmd[5], 145.0)
+
+    def _probe(self, answers, hover=0.03):
+        """Run stage_probe against a fake arm; returns (saved pen offset, guess, elevation)."""
+        import json
+        import tempfile
+
+        class FakeArm(object):
+            def __init__(self, pose):
+                self.cmd = list(pose)
+
+            def move(self, target6, deg_s=None, label='move'):
+                self.cmd = list(target6)
+
+            def follow(self, qs, grip, dt, label='path'):
+                self.cmd = mg.q_to_servo(qs[-1]) + [grip]
+
+            def read(self):
+                return list(self.cmd)
+
+        a = md.parse_args(['probe', '--pen-offset', '0.09', '--hover', str(hover), '--yes'])
+        x, el = md.choose_spot(a, 0.09)
+        arm = FakeArm(mg.q_to_servo(mg.solve_el((x, 0.0, hover), 0.09, el)) + [150.0])   # already at hover
+        it = iter(answers)
+        real_input, real_calib = md.__dict__.get('input'), md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')         # never touch the real calibration
+        md.input = lambda prompt='': next(it)
+        try:
+            self.assertEqual(md.stage_probe(a, arm), 0)
+            saved = json.load(open(md.CALIB))
+        finally:
+            md.CALIB = real_calib
+            if real_input is None:
+                del md.input
+            else:
+                md.input = real_input
+        return saved['pen_offset'], el
+
+    def test_probe_result_follows_the_last_touching_height_not_the_push(self):
+        # Hover 30 mm, 4 mm steps: prompts come at z = 26, 22, 18, 14, 10, 6 mm.
+        # (a) say "touches" at 14, back off to 16 mm: not touching -> contact 14 mm.
+        off_a, el = self._probe(['', '', '', 't', ''])
+        self.assertAlmostEqual(off_a, 0.09 + 0.014 / abs(math.sin(el)), places=6)
+        # (b) push on to 6 mm, say "touches", then back off in 2 mm steps: still touching at 8 and 10, not at 12
+        #     -> contact 10 mm. The 8 mm of extra push does not end up in the saved length.
+        off_b, _ = self._probe(['', '', '', '', '', 't', 't', 't', ''])
+        self.assertAlmostEqual(off_b, 0.09 + 0.010 / abs(math.sin(el)), places=6)
+
+    def test_probe_2mm_button_lowers_2_mm_on_the_next_step(self):
+        # z = 26 after the first 4 mm step; answer '2' -> the next step is 2 mm -> z = 24; say "touches"; 26: not touching.
+        off, el = self._probe(['2', 't', ''])
+        self.assertAlmostEqual(off, 0.09 + 0.024 / abs(math.sin(el)), places=6)
+        # without the 2 button the same two answers would stop at z = 22 mm
+        off4, _ = self._probe(['', 't', ''])
+        self.assertAlmostEqual(off4, 0.09 + 0.022 / abs(math.sin(el)), places=6)
+
+    def test_grip_5_degree_button(self):
+        import tempfile
+
+        class FakeArm(object):
+            def __init__(self):
+                self.cmd = [90.0] * 5 + [30.0]
+                self.targets = []
+
+            def move(self, target6, deg_s=None, label='move'):
+                self.cmd = list(target6)
+                self.targets.append(target6[5])
+
+            def read(self):
+                return list(self.cmd)
+        # insert -> 125; at 125 answer '5' -> 130; Enter -> 140 (10); '5' -> 145; 'd'
+        answers = iter(['', '5', '', '5', 'd'])
+        real_input, real_calib = md.__dict__.get('input'), md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')
+        md.input = lambda prompt='': next(answers)
+        try:
+            arm = FakeArm()
+            self.assertEqual(md.stage_grip(md.parse_args(['grip', '--yes']), arm), 0)
+        finally:
+            md.CALIB = real_calib
+            if real_input is None:
+                del md.input
+            else:
+                md.input = real_input
+        self.assertEqual(arm.targets[-5:], [30.0, 125.0, 130.0, 140.0, 145.0])
+
+    def test_dot_spot_is_the_spot_the_probe_measured(self):
+        import json
+        import tempfile
+        real_calib = md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')       # never touch the real calibration
+        try:
+            a = md.parse_args(['dot', '--pen-offset', '0.092', '--hover', '0.022', '--yes'])
+            json.dump({'x': 0.244, 'elevation': -math.radians(85)}, open(md.CALIB, 'w'))
+            x, el, from_probe = md.calibrated_spot(a, 0.092)
+            self.assertTrue(from_probe)
+            self.assertEqual((x, round(math.degrees(el))), (0.244, -85))
+            json.dump({'x': 0.40, 'elevation': -math.radians(85)}, open(md.CALIB, 'w'))     # out of reach: fall back
+            self.assertFalse(md.calibrated_spot(a, 0.092)[2])
+            json.dump({}, open(md.CALIB, 'w'))                                              # nothing saved: fall back
+            self.assertFalse(md.calibrated_spot(a, 0.092)[2])
+        finally:
+            md.CALIB = real_calib
+
+    def test_failed_service_call_is_retried_not_fatal(self):
+        class Rospy(object):
+            class ServiceException(Exception):
+                pass
+        calls = []
+
+        class FakeSrv(object):
+            def __call__(self, _):
+                calls.append(1)
+                if len(calls) < 3:
+                    raise Rospy.ServiceException('service [/CurrentAngle] returned no response')
+                return type('R', (), {'angles': [90, 90, 90, 90, 90, 150]})()
+        arm = md.Arm.__new__(md.Arm)
+        arm.rospy, arm.srv = Rospy, FakeSrv()
+        real_read_valid = mg.read_valid
+        mg.read_valid = lambda fn, tries=6, wait=0.05, sleep=None: real_read_valid(fn, tries, wait, sleep=lambda t: None)
+        try:
+            self.assertEqual(arm.read()[5], 150.0)
+        finally:
+            mg.read_valid = real_read_valid
+        self.assertEqual(len(calls), 3)
+
+    def test_grip_start_zero_steps_up_from_open(self):
+        a = md.parse_args(['grip', '--grip-start', '0'])
+        self.assertIsNone(a.grip_start)
+        self.assertEqual(md.parse_args(['grip']).grip_start, 125.0)
+
+    def test_setup_steps_default_to_10_deg_and_4_mm(self):
+        a = md.parse_args(['dot', '--pen-offset', '0.09'])
+        self.assertEqual((a.grip_step, a.probe_step), (10.0, 4.0))
+        self.assertEqual(md.parse_args(['dot', '--pen-offset', '0.09', '--probe-step', '2']).probe_step, 2.0)
+        self.assertEqual(md.parse_args(['dot', '--pen-offset', '0.09', '--probe-step', '3.5']).probe_step, 4.0)
+        self.assertEqual(md.parse_args(['dot', '--pen-offset', '0.09', '--grip-step', '50']).grip_step, 15.0)
+
     def test_future_stamp(self):
         c = dict(self.GOOD, probe_time=self.NOW + 3600)
         self.assertTrue(any('future' in p for p in mg.setup_problems(c, self.NOW, 148.0)))

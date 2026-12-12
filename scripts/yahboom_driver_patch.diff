@@ -1,0 +1,62 @@
+--- a/Mcnamu_X3plus.py
++++ b/Mcnamu_X3plus.py
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env python
+ # encoding: utf-8
++import os
+ import sys
+ import math
+ import time
+@@ -46,12 +47,24 @@
+         self.imuPublisher = rospy.Publisher("/pub_imu", Imu, queue_size=100)
+         self.magPublisher = rospy.Publisher("/pub_mag", MagneticField, queue_size=100)
+         self.srv_armAngle = rospy.Service("CurrentAngle", RobotArmArray, self.srv_Armcallback)
++        self.srv_armAngleFine = rospy.Service("CurrentAngleFine", RobotArmArray, self.srv_ArmFineCallback)
+         self.dyn_server = Server(PIDparamConfig, self.dynamic_reconfigure_callback)
+         self.car.create_receive_threading()
+         self.car.set_car_motion(0, 0, 0)
+         #self.joints = [90, 2.0, 60.0, 40.0, 90]
+         self.joints = [90, 145, 0, 45, 90, 30]
+-        self.car.set_uart_servo_angle_array(self.joints, 1000)
++        # Do NOT reset the arm at start-up: the reset folds the arm and OPENS THE GRIPPER, which drops a
++        # gripped marker. Set ARM_RESET_ON_START=1 to get the original behaviour.
++        if os.environ.get('ARM_RESET_ON_START') == '1':
++            self.car.set_uart_servo_angle_array(self.joints, 1000)
++        else:
++            try:    # keep the arm where it is; just learn its real pose for the joint state
++                sleep(0.5)
++                cur = list(self.car.get_uart_servo_angle_array())
++                if len(cur) >= 6 and all(0 <= v <= 180 for v in cur[:6]):
++                    self.joints = cur[:6]
++            except Exception:
++                pass
+         '''sleep(5)
+         self.joints = [90, 2.0, 60.0, 40.0, 90]
+         self.car.set_uart_servo_angle_array(self.joints, 1000) '''       
+@@ -126,6 +139,26 @@
+         # rospy.loginfo("id: {},angle: {},joints: {},run_time: {}".format(msg.id, msg.angle, msg.joints, msg.run_time))
+         sleep(0.001)
+ 
++    def srv_ArmFineCallback(self, request):
++        # Like CurrentAngle, but unrounded: CurrentAngle returns whole degrees (about 4 mm of marker-tip height at the
++        # arm's reach); the raw servo counts are 12 times finer. Entries the servo did not answer stay -1.
++        if not isinstance(request, RobotArmArrayRequest): return
++        response = RobotArmArrayResponse()
++        self.car.get_uart_servo_angle_array()            # asks the board and fills the raw counts
++        raw = list(getattr(self.car, '_Rosmaster__read_arm', [-1] * 6))
++        angles = []
++        for i, v in enumerate(raw[:6]):
++            if v is None or v <= 0:
++                angles.append(-1.0)
++            elif i < 4:
++                angles.append((v - 900) * (0 - 180) / (3100 - 900) + 180)
++            elif i == 4:
++                angles.append(270.0 * (v - 380) / (3700 - 380))
++            else:
++                angles.append(180.0 * (v - 900) / (3100 - 900))
++        response.angles = angles
++        return response
++
+     def srv_Armcallback(self, request):
+         # 服务端，机械臂当前关节角度
+         # Server, the current joint angle of the robotic arm

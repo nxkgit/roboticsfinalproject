@@ -51,8 +51,10 @@ class AbortRun(Exception):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description='Draw a shape as dots: drive, stop, drop a dot, repeat.')
     ap.add_argument('shape', nargs='?', default='square', help='name in shapes/ or a YAML path (default square)')
-    ap.add_argument('--size', type=float, default=0.30, help='longest side of the shape in metres (default 0.30)')
-    ap.add_argument('--spacing', type=float, default=0.10, help='distance between dots along the shape (m)')
+    ap.add_argument('--size', type=float, default=None,
+                    help='longest side of the shape in metres (default: the shape file\'s dot_size, else 0.30)')
+    ap.add_argument('--spacing', type=float, default=None,
+                    help='distance between dots along the shape (m) (default: the shape file\'s dot_spacing, else 0.10)')
     ap.add_argument('--dot-ahead', type=float, default=None,
                     help='how far ahead of the base the arm drops the dot (m); default: the arm spot for the saved pen offset')
     ap.add_argument('--robot-radius', type=float, default=0.15, help='half the chassis diagonal (m), for the floor area estimate')
@@ -70,7 +72,7 @@ def parse_args(argv=None):
                     help='marker height above the floor between dots (m); the arm rests ~6 mm below the commanded height '
                          '(servo sag), so 0.015 fails the clearance check')
     ap.add_argument('--descent-speed', type=float, default=0.02, help='marker lowering/raising speed m/s (capped at 0.02)')
-    ap.add_argument('--press', type=float, default=1.0)
+    ap.add_argument('--press', type=float, default=7.0, help='mm past the probed touch point (1 and 3 mm missed, 6 mm still missed some, 9 mm is too deep)')
     ap.add_argument('--dwell', type=float, default=0.5, help='seconds the marker rests on the floor')
     a = ap.parse_args(argv)
     a.speed = max(0.01, min(a.speed, MAX_LINEAR))
@@ -94,7 +96,7 @@ def resolve_geometry(a):
         if a.pen_offset is None:
             return False, ('no --dot-ahead and no saved pen offset: run `python3 arm/marker_dot.py all` first, '
                            'or pass --dot-ahead (and --pen-offset for the arm)')
-        x, el = md.choose_spot(arm_args(a), a.pen_offset)
+        x, el, a.spot_from_probe = md.calibrated_spot(arm_args(a), a.pen_offset)
         a.dot_ahead, a.elevation = x, el
     if not a.no_arm and not a.dry_run:
         if a.pen_offset is None:
@@ -223,7 +225,7 @@ class Base(object):
 
 
 def run(a, plan):
-    from marker_dot import Arm, drop_dot, go_hover, choose_spot, preflight  # noqa: F401  (arm import is cheap; Arm made below)
+    from marker_dot import Arm, drop_dot, go_hover, calibrated_spot, preflight  # noqa: F401  (arm import is cheap; Arm made below)
     arm = spot = q_hover = ma = None
     if not a.no_arm:
         # Setup check first: nothing (base or arm) moves unless the marker was gripped and probed
@@ -240,7 +242,10 @@ def run(a, plan):
     odom0 = base.get()
     print('start pose in odom: x %.3f y %.3f yaw %.1f deg' % (odom0[0], odom0[1], math.degrees(odom0[2])))
     if arm is not None:
-        spot = choose_spot(ma, a.pen_offset)
+        sx, sel, from_probe = calibrated_spot(ma, a.pen_offset)
+        spot = (sx, sel)
+        print('dot spot: x %.3f m, marker %.0f deg (%s)' % (sx, -math.degrees(sel),
+              'the spot the probe measured the floor at' if from_probe else 'NOT the probe spot: re-run the setup'))
         q_hover = go_hover(ma, arm, a.pen_offset, spot, slack=PROBED_SLACK)
     n = len(plan.dots) if a.only is None else min(a.only, len(plan.dots))
     actual = []
@@ -277,6 +282,8 @@ def main(argv=None):
     except Exception as e:  # noqa: BLE001
         print('cannot load shape %s: %s' % (a.shape, e))
         return 1
+    a.size = a.size if a.size is not None else float(spec.get('dot_size', 0.30))
+    a.spacing = a.spacing if a.spacing is not None else float(spec.get('dot_spacing', 0.10))
     ok, msg = resolve_geometry(a)
     if not ok:
         if a.dry_run and a.dot_ahead is None:

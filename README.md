@@ -54,6 +54,19 @@ segments:
 +x is the robot's forward direction at the start and +y its left. Every segment end
 is a stop point; arcs are split into chords ≤ `max_chord` m (pass points).
 
+For the **dot drawer** (`src/dot_shape.py`) a shape may have several strokes, and a few optional keys:
+
+```yaml
+dot_size: 0.36        # default --size for this shape (m); else 0.30
+dot_spacing: 0.12     # default --spacing (m); else 0.10
+rotate_deg: -90       # turn the shape about its start point; -90 puts the shape's "up" (+y) ahead of the robot
+segments:
+  - {type: move, to: [0.35, 0.30]}   # travel to a point without drawing; the next segments start a new stroke there
+  - {type: dot}                      # drop one dot at the current point (an eye)
+```
+`shapes/smiley.yaml` uses all of these (face ring, two eyes, smile). The older continuous-line drawer treats `move`
+as a plain line and ignores `dot`, so only use them in shapes meant for the dot drawer.
+
 ## shape_drawer parameters
 
 | Param | Default | Meaning |
@@ -297,6 +310,9 @@ moving on**. Corners are in-place turns (a square turns 90 degrees three times).
 | `arm/marker_geometry.py` | Pure planning: floor reach band, vertical lowering, clearance check |
 | `src/dot_plan.py` | Pure planning: dots along a `shapes/*.yaml` shape and the robot pose for each |
 | `src/dot_shape.py` | Runs it: drive, stop, drop a dot, repeat (`--dry-run`, `--no-arm`, `--only N`) |
+| `arm/press_ladder.py` | Arm-only test: a row of dots pressed deeper and deeper, to find how far past the touch point `--press` must go |
+| `scripts/` | `run_ui.sh`, `run_setup.sh`, `ros_env.sh` (copy to `~`, see the handoff) and `yahboom_driver_patch.diff` (driver changes made outside the repo) |
+| `docs/DOT_DRAWING_HANDOFF.md` | State, measurements, setup outside the repo, pitfalls and next steps for the dot drawing work |
 
 Order of a real run (the real master is local on the robot; type `YES` at each prompt):
 
@@ -315,7 +331,7 @@ Safety: base capped at 0.15 m/s and 0.6 rad/s, odometry watchdog, per-move timeo
 `YES` prompt. Never run the base without checking the floor area printed by the dry run. The base pose comes
 from odometry, so dot positions drift with it; closure error of the square is the measure of that.
 
-## Shape picker web UI (square, triangle)
+## Shape picker web UI (square, triangle, smiley face, star)
 
 `bash ~/run_ui.sh` makes sure the robot driver is up, starts `ui/server.py` and opens `http://127.0.0.1:8000`.
 Pick a shape, tick "floor is clear / hand near the power switch", press Draw; progress shows as dot n of N and
@@ -330,4 +346,11 @@ the reasons if not): `bash ~/run_setup.sh` once, valid for 24 h while the grippe
 
 The tick box replaces the `YES` prompt (the UI passes `--yes`); all other `dot_shape.py` safety checks still run.
 The server listens on 127.0.0.1 only, accepts JSON POSTs from its own origin only, and draws only the shapes listed
-in `SHAPES` in `ui/server.py` (add a shape there and an icon in `index.html`).
+in `SHAPES` in `ui/server.py` (add a shape there and an icon in `index.html`). Sizes: square and triangle 0.30 m,
+smiley and star 0.36 m; the floor each needs is shown on its card (about 0.9 x 0.9 m for smiley and star).
+
+The page also has a **Re-run marker setup** button: a step-by-step panel (move to hand-over pose, put the marker in,
+close the gripper 10 degrees per press, lower the marker 4 mm per press and say when it touches). After a touch the
+probe backs off 2 mm and asks once more, so the measured length is as exact as with 2 mm steps. The buttons answer the
+same prompts as `arm/marker_dot.py all`; the page may only send the answers listed in `SETUP_KEYS` in `ui/server.py`.
+Use `--grip-step` / `--probe-step 2` on `marker_dot.py` for finer steps.
