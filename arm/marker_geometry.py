@@ -210,7 +210,7 @@ def read_valid(read_fn, tries=6, wait=0.05, sleep=None):
 # ---------------------------------------------------------
 # Setup preflight: has `marker_dot.py all` (grip + probe) been run, and is the marker still held?
 # ---------------------------------------------------------
-SETUP_MAX_AGE_H = 8.0     # hours: a grip/probe older than this must be redone
+SETUP_MAX_AGE_H = 24.0    # hours: a grip/probe older than this must be redone
 GRIP_READ_TOL = 8.0       # deg: live gripper angle may differ this much from the angle read after gripping
 
 
