@@ -92,6 +92,16 @@ def preflight(arm, max_age_h=None):
     return mg.setup_problems(load_calib(), time.time(), grip_now, **kw)
 
 
+def preflight_checks(arm):
+    """(checks, problems): the grip / probe / still-holding booleans and the reasons, for the web UI."""
+    try:
+        grip_now = arm.read()[5]
+    except RuntimeError:
+        grip_now = None
+    calib, now = load_calib(), time.time()
+    return mg.setup_checks(calib, now, grip_now), mg.setup_problems(calib, now, grip_now)
+
+
 def choose_spot(a, pen_offset):
     """(x, elevation_rad) for the dot; refuses if the floor is out of reach."""
     el = math.radians(-abs(a.elevation)) if a.elevation is not None else None

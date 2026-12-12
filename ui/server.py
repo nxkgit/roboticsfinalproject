@@ -228,7 +228,8 @@ class Probe(object):
                                capture_output=True, text=True, timeout=15, cwd=REPO)
             return json.loads(r.stdout.strip().splitlines()[-1])
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
-            return {'ok': False, 'problems': ['could not read the arm']}
+            return {'ok': False, 'problems': ['could not read the arm'],
+                    'checks': {'gripped': False, 'probed': False, 'holding': False}}
 
     @staticmethod
     def plan(shape):
@@ -249,11 +250,13 @@ def status():
     snap = JOB.snapshot(since=10 ** 9)
     driver = PROBE.cached('driver', 3.0, PROBE.driver_up)
     if snap['state'] == 'running':
-        setup = {'ok': True, 'problems': [], 'busy': True}      # do not talk to the arm while it draws
+        setup = {'ok': True, 'problems': [], 'busy': True,      # do not talk to the arm while it draws
+                 'checks': {'gripped': True, 'probed': True, 'holding': True}}
     elif driver:
         setup = PROBE.cached('setup', 4.0, PROBE.setup_check)
     else:
-        setup = {'ok': False, 'problems': ['the robot driver is not running']}
+        setup = {'ok': False, 'problems': ['the robot driver is not running'],
+                 'checks': {'gripped': False, 'probed': False, 'holding': False}}
     return {'driver': driver, 'setup': setup, 'job': {k: v for k, v in snap.items() if k not in ('log', 'next')},
             'shapes': SHAPES}
 

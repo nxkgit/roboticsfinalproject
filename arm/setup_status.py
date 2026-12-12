@@ -10,13 +10,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def main():
+    checks = {'gripped': False, 'probed': False, 'holding': False}
     try:
         import marker_dot as md
         arm = md.Arm(20.0, 0.01)
-        problems = md.preflight(arm)
+        checks, problems = md.preflight_checks(arm)
     except Exception as e:  # noqa: BLE001  (no driver, no ROS, service timeout ...)
         problems = ['cannot read the arm: %s' % e]
-    print(json.dumps({'ok': not problems, 'problems': problems}))
+    print(json.dumps({'ok': not problems, 'problems': problems, 'checks': checks}))
     return 0
 
 

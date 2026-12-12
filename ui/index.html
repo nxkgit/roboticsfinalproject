@@ -25,6 +25,9 @@
   .notice { border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; font-size: 16px; border: 1px solid var(--line); background: var(--card); }
   .notice.warn { background: var(--warn-bg); border-color: var(--warn); } .notice.bad { background: var(--bad-bg); border-color: var(--bad); } .notice.ok { background: var(--ok-bg); border-color: var(--ok); }
   .notice ul { margin: 6px 0 0 20px; padding: 0; } .notice code { background: rgba(127,127,127,.18); padding: 1px 6px; border-radius: 4px; }
+  #checklist { display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 17px; }
+  #checklist span.ok::before { content: "✓ "; color: var(--ok); font-weight: 700; }
+  #checklist span.no::before { content: "✗ "; color: var(--bad); font-weight: 700; }
   .shapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px; }
   .shape { background: var(--card); border: 2px solid var(--line); border-radius: 16px; padding: 18px; text-align: center; cursor: pointer; font: inherit; color: inherit; }
   .shape:hover:not(:disabled) { border-color: var(--accent); }
@@ -61,6 +64,7 @@
 
   <section id="pick">
     <div class="shapes" id="shapes"></div>
+    <div class="panel" id="checklist" aria-live="polite"></div>
     <div class="panel">
       <label class="check"><input type="checkbox" id="confirm">
         <span id="confirm-text">The floor in front of the robot is clear and I have a hand near the power switch.</span></label>
@@ -137,6 +141,9 @@ async function refresh() {
     state.running = s.job.state === 'running';
     pill('pill-driver', s.driver ? 'ok' : 'bad', s.driver ? 'Robot ready' : 'Robot not running');
     pill('pill-setup', s.setup.ok ? 'ok' : (s.driver ? 'warn' : 'bad'), s.setup.ok ? 'Marker ready' : 'Marker setup needed');
+    const c = s.setup.checks || {};
+    $('checklist').innerHTML = [['gripped', 'Marker gripped'], ['probed', 'Marker length measured (probe)'], ['holding', 'Gripper still holding it']]
+      .map(([k, t]) => '<span class="' + (c[k] ? 'ok' : 'no') + '">' + t + '</span>').join('');
     if (state.running) { notice('', ''); }
     else if (!s.driver) notice('bad', '<b>The robot driver is not running.</b> Start it with <code>bash ~/run_setup.sh start</code>, then this page updates by itself.');
     else if (!s.setup.ok) notice('warn', '<b>The marker needs setting up.</b> Run <code>bash ~/run_setup.sh</code> in a terminal (grip and probe, about two minutes).<ul>' + s.setup.problems.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul>');
