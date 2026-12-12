@@ -315,13 +315,43 @@ class TestSetupPreflight(unittest.TestCase):
         off_b, _ = self._probe(['', '', '', '', '', 't', 't', 't', ''])
         self.assertAlmostEqual(off_b, 0.09 + 0.010 / abs(math.sin(el)), places=6)
 
-    def test_probe_8mm_button_lowers_8_mm_on_the_next_step(self):
-        # z = 26 after the first step; answer '8' -> next step is 8 mm -> z = 18; say "touches"; 20 mm: not touching.
-        off, el = self._probe(['8', 't', ''])
-        self.assertAlmostEqual(off, 0.09 + 0.018 / abs(math.sin(el)), places=6)
-        # without the 8 button the same two answers would stop at z = 22 mm
+    def test_probe_2mm_button_lowers_2_mm_on_the_next_step(self):
+        # z = 26 after the first 4 mm step; answer '2' -> the next step is 2 mm -> z = 24; say "touches"; 26: not touching.
+        off, el = self._probe(['2', 't', ''])
+        self.assertAlmostEqual(off, 0.09 + 0.024 / abs(math.sin(el)), places=6)
+        # without the 2 button the same two answers would stop at z = 22 mm
         off4, _ = self._probe(['', 't', ''])
         self.assertAlmostEqual(off4, 0.09 + 0.022 / abs(math.sin(el)), places=6)
+
+    def test_grip_5_degree_button(self):
+        import tempfile
+
+        class FakeArm(object):
+            def __init__(self):
+                self.cmd = [90.0] * 5 + [30.0]
+                self.targets = []
+
+            def move(self, target6, deg_s=None, label='move'):
+                self.cmd = list(target6)
+                self.targets.append(target6[5])
+
+            def read(self):
+                return list(self.cmd)
+        # insert -> 125; at 125 answer '5' -> 130; Enter -> 140 (10); '5' -> 145; 'd'
+        answers = iter(['', '5', '', '5', 'd'])
+        real_input, real_calib = md.__dict__.get('input'), md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')
+        md.input = lambda prompt='': next(answers)
+        try:
+            arm = FakeArm()
+            self.assertEqual(md.stage_grip(md.parse_args(['grip', '--yes']), arm), 0)
+        finally:
+            md.CALIB = real_calib
+            if real_input is None:
+                del md.input
+            else:
+                md.input = real_input
+        self.assertEqual(arm.targets[-5:], [30.0, 125.0, 130.0, 140.0, 145.0])
 
     def test_dot_spot_is_the_spot_the_probe_measured(self):
         import json

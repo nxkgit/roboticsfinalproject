@@ -245,7 +245,9 @@ def stage_grip(a, arm):
     print('(about 2 cm or more, so the gripper never touches the floor).')
     input('Press Enter when the marker is in place and you are holding it: ')
     angle = arm.cmd[5]
-    step = a.grip_step if a.grip_closed >= a.grip_open else -a.grip_step
+    sign = 1.0 if a.grip_closed >= a.grip_open else -1.0
+    cur = a.grip_step                  # degrees for the next close: the big step, or 5 after answering 5
+    step = sign * cur
     ask_first = False
     start = a.grip_start
     if start is not None and ((step > 0 and angle < start <= a.grip_closed) or (step < 0 and angle > start >= a.grip_closed)):
@@ -253,6 +255,7 @@ def stage_grip(a, arm):
         arm.move(arm.cmd[:5] + [start], deg_s=15.0, label='close to %.0f' % start)
         angle, ask_first = start, True
     while True:
+        step = sign * cur
         if not ask_first:
             angle = angle + step
             if (step > 0 and angle > a.grip_closed) or (step < 0 and angle < a.grip_closed):
@@ -260,7 +263,8 @@ def stage_grip(a, arm):
                 break
             arm.move(arm.cmd[:5] + [angle], deg_s=15.0, label='gripper %.0f' % angle)
         ask_first = False
-        ans = input('   Enter = close more, d = marker is held firmly, o = reopen: ').strip().lower()
+        ans = input('   Enter = close %.0f deg, 5 = close 5 deg, d = marker is held firmly, o = reopen: ' % a.grip_step).strip().lower()
+        cur = 5.0 if ans == '5' else a.grip_step
         if ans == 'd':
             break
         if ans == 'o':
@@ -326,7 +330,7 @@ def stage_probe(a, arm):
             qs = mg.vertical_path(x, 0.0, z, z_next, a.pen_offset, q, step=0.002, elevation=el)
             arm.follow(qs, grip, 0.002 / a.descent_speed, label='z=%.3f' % z_next)
             q, z = qs[-1], z_next
-            ans = input('   model z=%.3f m (%+.0f mm vs floor).  Enter = down %.0f mm, 8 = down 8 mm, t = marker touches floor, '
+            ans = input('   model z=%.3f m (%+.0f mm vs floor).  Enter = down %.0f mm, 2 = down 2 mm, t = marker touches floor, '
                         'q = lift and quit: ' % (z, (z - a.floor_z) * 1000, a.probe_step)).strip().lower()
             if ans == 't':
                 contact = z
@@ -347,7 +351,7 @@ def stage_probe(a, arm):
                 break
             if ans == 'q':
                 break
-            step_mm = 8.0 if ans == '8' else a.probe_step
+            step_mm = 2.0 if ans == '2' else a.probe_step
     except (mg.PlanError, RuntimeError) as e:
         print('stopped lowering: %s' % e)
     qs = mg.vertical_path(x, 0.0, z, a.floor_z + a.hover, a.pen_offset, q, step=0.002, elevation=el)

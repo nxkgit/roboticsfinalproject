@@ -43,16 +43,16 @@ PLAN_TIME_RE = re.compile(r'about (\d+) s')
 # Prompts of arm/marker_dot.py (they end the unfinished last line of its output) and the keys the page may send.
 SETUP_PROMPTS = [
     ('refine', re.compile(r'Does the marker still touch the floor\? t = yes, Enter = no: $')),
-    ('probe', re.compile(r'\(([+-]\d+) mm vs floor\)\.\s+Enter = down (\d+) mm, 8 = down 8 mm, t = marker touches floor, q = lift and quit: $')),
-    ('grip', re.compile(r'Enter = close more, d = marker is held firmly, o = reopen: $')),
+    ('probe', re.compile(r'\(([+-]\d+) mm vs floor\)\.\s+Enter = down (\d+) mm, 2 = down 2 mm, t = marker touches floor, q = lift and quit: $')),
+    ('grip', re.compile(r'Enter = close (\d+) deg, 5 = close 5 deg, d = marker is held firmly, o = reopen: $')),
     ('insert', re.compile(r'Press Enter when the marker is in place and you are holding it: $')),
     ('confirm', re.compile(r'Type YES to continue: $')),
 ]
 SETUP_KEYS = {          # prompt id -> {key sent by the page: text written to the script}
     'confirm': {'yes': 'YES'},
     'insert': {'enter': ''},
-    'grip': {'more': '', 'firm': 'd', 'reopen': 'o'},
-    'probe': {'lower': '', 'lower8': '8', 'touch': 't', 'quit': 'q'},
+    'grip': {'more': '', 'more5': '5', 'firm': 'd', 'reopen': 'o'},
+    'probe': {'lower': '', 'lower2': '2', 'touch': 't', 'quit': 'q'},
     'refine': {'touching': 't', 'no': ''},
 }
 
@@ -232,7 +232,8 @@ class Job(object):
                     if pid and not self.prompt:
                         self.prompt_seq += 1
                     self.prompt = pid
-                    self.prompt_info = {'above_mm': int(m.group(1)), 'down_mm': int(m.group(2))} if pid == 'probe' else {}
+                    self.prompt_info = ({'above_mm': int(m.group(1)), 'down_mm': int(m.group(2))} if pid == 'probe' else
+                                        {'close_deg': int(m.group(1))} if pid == 'grip' else {})
             if log:
                 for x in done:
                     log.write(x + '\n')
