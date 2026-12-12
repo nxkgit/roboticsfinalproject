@@ -81,6 +81,17 @@ def save_calib(d):
         json.dump(d, f)
 
 
+def preflight(arm, max_age_h=None):
+    """Refuse to continue unless grip + probe were done recently and the marker is still held.
+    Call before any shape script moves anything. Returns the list of problems (empty = OK)."""
+    kw = {} if max_age_h is None else {'max_age_h': max_age_h}
+    try:
+        grip_now = arm.read()[5]
+    except RuntimeError:
+        grip_now = None
+    return mg.setup_problems(load_calib(), time.time(), grip_now, **kw)
+
+
 def choose_spot(a, pen_offset):
     """(x, elevation_rad) for the dot; refuses if the floor is out of reach."""
     el = math.radians(-abs(a.elevation)) if a.elevation is not None else None
@@ -210,6 +221,8 @@ def stage_grip(a, arm):
     print('\nGripped at servo %.0f. Gently tug the marker: it must not slip or rotate.' % arm.cmd[5])
     d = load_calib()
     d['grip'] = arm.cmd[5]
+    d['grip_read'] = arm.read()[5]       # what the servo really reports while holding the marker
+    d['grip_time'] = time.time()
     save_calib(d)
     return 0
 
@@ -281,7 +294,7 @@ def stage_probe(a, arm):
     true_offset = a.pen_offset + delta
     print('\nTouched at model z=%.3f m -> true pen offset = %.3f + %.3f = %.3f m' % (contact, a.pen_offset, delta, true_offset))
     d = load_calib()
-    d.update({'pen_offset': true_offset, 'x': x, 'elevation': el})
+    d.update({'pen_offset': true_offset, 'x': x, 'elevation': el, 'probe_time': time.time()})
     save_calib(d)
     print('saved to', CALIB, '; re-run `spot --pen-offset %.3f` for the dot spot with the true offset.' % true_offset)
     return 0
