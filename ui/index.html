@@ -197,9 +197,9 @@ async function refreshJob(j) {
 const STEPS = {
   confirm: ['Ready to move the arm', 'The arm moves to the hand-over pose and opens the gripper. Keep your hands clear until it stops.',
             [['yes', 'Move the arm', '']]],
-  insert: ['Put the marker in the gripper', 'Place the marker between the open fingers, pointing DOWN, with about 2 cm sticking out past the fingertips. Hold it there.',
+  insert: ['Put the marker in the gripper', 'Place the marker between the open fingers, pointing DOWN, with about 2 cm sticking out past the fingertips. Hold it there. The gripper then closes quickly to 125 and you tighten it from there.',
            [['enter', 'The marker is in place', '']]],
-  grip: ['Close the gripper', 'Press <b>Close more</b> until the marker is held firmly (10° per press), then tug it gently: it must not slip or turn.',
+  grip: ['Close the gripper', 'The gripper starts at 125. Press <b>Close more</b> until the marker is held firmly (10° per press), or <b>It is held firmly</b> if it already is. Tug it gently: it must not slip or turn.',
          [['more', 'Close more', ''], ['firm', 'It is held firmly', 'touch'], ['reopen', 'Open it and start over', 'alt']]],
   refine: ['Check the touch', 'The marker backed off 2 mm. Is it still touching the floor?',
            [['touching', 'Yes, still touching', 'touch'], ['no', 'No, it is off the floor', '']]]

@@ -53,6 +53,8 @@ def parse_args(argv=None):
     ap.add_argument('--press', type=float, default=1.0, help='mm to push past the probed touch point (keep tiny)')
     ap.add_argument('--grip-open', type=float, default=30.0, help='gripper servo angle when open (30-180)')
     ap.add_argument('--grip-closed', type=float, default=180.0, help='gripper servo angle limit when closing')
+    ap.add_argument('--grip-start', type=float, default=125.0,
+                    help='gripper angle to close to straight away once the marker is in (default 125; 0 = step up from open)')
     ap.add_argument('--grip-step', type=float, default=10.0, help='degrees the gripper closes per Enter (default 10)')
     ap.add_argument('--probe-step', type=float, default=4.0, help='mm the probe lowers per Enter (default 4; 2 or 4)')
     ap.add_argument('--joint-speed', type=float, default=20.0, help='deg/s for free moves (capped at 30)')
@@ -62,6 +64,7 @@ def parse_args(argv=None):
     a.joint_speed = min(a.joint_speed, 30.0)
     a.descent_speed = min(a.descent_speed, 0.02)
     a.grip_step = max(1.0, min(15.0, a.grip_step))
+    a.grip_start = None if a.grip_start <= 0 else max(mg.GRIP_MIN, min(mg.GRIP_MAX, a.grip_start))
     a.probe_step = 2.0 if a.probe_step < 3.0 else 4.0
     a.grip_open = max(mg.GRIP_MIN, min(mg.GRIP_MAX, a.grip_open))
     a.grip_closed = max(mg.GRIP_MIN, min(mg.GRIP_MAX, a.grip_closed))
@@ -221,12 +224,20 @@ def stage_grip(a, arm):
     input('Press Enter when the marker is in place and you are holding it: ')
     angle = arm.cmd[5]
     step = a.grip_step if a.grip_closed >= a.grip_open else -a.grip_step
+    ask_first = False
+    start = a.grip_start
+    if start is not None and ((step > 0 and angle < start <= a.grip_closed) or (step < 0 and angle > start >= a.grip_closed)):
+        # the gripper has never touched the marker below this angle: close to it in one move, then ask
+        arm.move(arm.cmd[:5] + [start], deg_s=15.0, label='close to %.0f' % start)
+        angle, ask_first = start, True
     while True:
-        angle = angle + step
-        if (step > 0 and angle > a.grip_closed) or (step < 0 and angle < a.grip_closed):
-            print('reached the --grip-closed limit (%.0f); stopping there' % a.grip_closed)
-            break
-        arm.move(arm.cmd[:5] + [angle], deg_s=15.0, label='gripper %.0f' % angle)
+        if not ask_first:
+            angle = angle + step
+            if (step > 0 and angle > a.grip_closed) or (step < 0 and angle < a.grip_closed):
+                print('reached the --grip-closed limit (%.0f); stopping there' % a.grip_closed)
+                break
+            arm.move(arm.cmd[:5] + [angle], deg_s=15.0, label='gripper %.0f' % angle)
+        ask_first = False
         ans = input('   Enter = close more, d = marker is held firmly, o = reopen: ').strip().lower()
         if ans == 'd':
             break

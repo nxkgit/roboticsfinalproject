@@ -237,6 +237,43 @@ class TestSetupPreflight(unittest.TestCase):
         with self.assertRaises(mg.PlanError):
             mg.check_clearance(floor, floor, po, 0.0, slack=0.006)
 
+    def test_grip_starts_at_125_then_steps_10(self):
+        import tempfile
+
+        class FakeArm(object):
+            def __init__(self):
+                self.cmd = [90.0] * 5 + [30.0]
+                self.grip_targets = []
+
+            def move(self, target6, deg_s=None, label='move'):
+                self.cmd = list(target6)
+                self.grip_targets.append(target6[5])
+
+            def read(self):
+                return list(self.cmd)
+
+        answers = iter(['', '', '', 'd'])           # marker in place, close more, close more, firm
+        real_input, real_calib = md.__dict__.get('input'), md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')   # never touch the real calibration
+        md.input = lambda prompt='': next(answers)
+        try:
+            arm = FakeArm()
+            a = md.parse_args(['grip', '--yes'])
+            self.assertEqual(md.stage_grip(a, arm), 0)
+        finally:
+            md.CALIB = real_calib
+            if real_input is None:
+                del md.input
+            else:
+                md.input = real_input
+        self.assertEqual(arm.grip_targets[-4:], [30.0, 125.0, 135.0, 145.0])   # open, jump to 125, then 10 per press
+        self.assertEqual(arm.cmd[5], 145.0)
+
+    def test_grip_start_zero_steps_up_from_open(self):
+        a = md.parse_args(['grip', '--grip-start', '0'])
+        self.assertIsNone(a.grip_start)
+        self.assertEqual(md.parse_args(['grip']).grip_start, 125.0)
+
     def test_setup_steps_default_to_10_deg_and_4_mm(self):
         a = md.parse_args(['dot', '--pen-offset', '0.09'])
         self.assertEqual((a.grip_step, a.probe_step), (10.0, 4.0))
