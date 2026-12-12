@@ -37,9 +37,10 @@ import shape_geometry as sg  # noqa: E402
 SHAPES_DIR = os.path.normpath(os.path.join(HERE, '..', 'shapes'))
 MAX_LINEAR, MAX_ANGULAR = 0.15, 0.6      # hard caps, whatever the arguments say
 POS_TOL, YAW_TOL = 0.015, 0.03           # m, rad: how close counts as "there"
-SETTLE = 1.0                             # s of zero command before each dot
+SETTLE = 0.3                             # s of zero command before each dot (was 1.0)
 ODOM_TIMEOUT = 0.5                       # s: abort if odometry is older than this
 RATE = 20.0
+PROBED_SLACK = 0.006                      # m: marker-length margin once the probe measured it (setup uses 0.02)
 STRAY_LIMIT = 0.25                       # m: abort if the robot is this far from the planned path
 
 
@@ -50,13 +51,13 @@ class AbortRun(Exception):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description='Draw a shape as dots: drive, stop, drop a dot, repeat.')
     ap.add_argument('shape', nargs='?', default='square', help='name in shapes/ or a YAML path (default square)')
-    ap.add_argument('--size', type=float, default=0.40, help='longest side of the shape in metres (default 0.40)')
+    ap.add_argument('--size', type=float, default=0.30, help='longest side of the shape in metres (default 0.30)')
     ap.add_argument('--spacing', type=float, default=0.10, help='distance between dots along the shape (m)')
     ap.add_argument('--dot-ahead', type=float, default=None,
                     help='how far ahead of the base the arm drops the dot (m); default: the arm spot for the saved pen offset')
     ap.add_argument('--robot-radius', type=float, default=0.15, help='half the chassis diagonal (m), for the floor area estimate')
-    ap.add_argument('--speed', type=float, default=0.08, help='base speed m/s (capped at %.2f)' % MAX_LINEAR)
-    ap.add_argument('--turn', type=float, default=0.4, help='turn rate rad/s (capped at %.1f)' % MAX_ANGULAR)
+    ap.add_argument('--speed', type=float, default=0.15, help='base speed m/s (capped at %.2f)' % MAX_LINEAR)
+    ap.add_argument('--turn', type=float, default=0.6, help='turn rate rad/s (capped at %.1f)' % MAX_ANGULAR)
     ap.add_argument('--dry-run', action='store_true', help='print the plan and exit; no ROS, nothing moves')
     ap.add_argument('--no-arm', action='store_true', help='drive the base only; the arm does nothing')
     ap.add_argument('--yes', action='store_true', help='skip the YES prompt (simulation only)')
@@ -65,9 +66,10 @@ def parse_args(argv=None):
     ap.add_argument('--cmd-vel-topic', default='/cmd_vel')
     # passed to the arm routines
     ap.add_argument('--pen-offset', type=float, default=None, help='marker offset (m); default: saved by the probe')
-    ap.add_argument('--hover', type=float, default=0.04)
+    ap.add_argument('--hover', type=float, default=0.015, help='marker height above the floor between dots (m)')
+    ap.add_argument('--descent-speed', type=float, default=0.02, help='marker lowering/raising speed m/s (capped at 0.02)')
     ap.add_argument('--press', type=float, default=1.0)
-    ap.add_argument('--dwell', type=float, default=2.0)
+    ap.add_argument('--dwell', type=float, default=0.5, help='seconds the marker rests on the floor')
     a = ap.parse_args(argv)
     a.speed = max(0.01, min(a.speed, MAX_LINEAR))
     a.turn = max(0.05, min(a.turn, MAX_ANGULAR))
@@ -77,7 +79,7 @@ def parse_args(argv=None):
 def arm_args(a):
     import marker_dot as md
     return md.parse_args(['dot', '--pen-offset', '%.5f' % a.pen_offset, '--hover', str(a.hover), '--press', str(a.press),
-                          '--dwell', str(a.dwell), '--yes'])
+                          '--dwell', str(a.dwell), '--descent-speed', str(a.descent_speed), '--yes'])
 
 
 def resolve_geometry(a):
@@ -102,7 +104,9 @@ def resolve_geometry(a):
 
 def plan_text(plan, a):
     poses = plan.poses
-    est = dp.estimate_seconds(poses, a.speed, a.turn, 14.0 if not a.no_arm else 0.0)
+    est = dp.estimate_seconds(poses, a.speed, a.turn,
+                              dp.dot_seconds(a.hover, a.press, min(a.descent_speed, 0.02), a.dwell) if not a.no_arm else 0.0,
+                              settle=SETTLE)
     fb = dp.footprint_box(poses, a.robot_radius)
     db = dp.dot_box(plan.dots)
     moves = dp.path_moves(poses)
@@ -235,7 +239,7 @@ def run(a, plan):
     print('start pose in odom: x %.3f y %.3f yaw %.1f deg' % (odom0[0], odom0[1], math.degrees(odom0[2])))
     if arm is not None:
         spot = choose_spot(ma, a.pen_offset)
-        q_hover = go_hover(ma, arm, a.pen_offset, spot)
+        q_hover = go_hover(ma, arm, a.pen_offset, spot, slack=PROBED_SLACK)
     n = len(plan.dots) if a.only is None else min(a.only, len(plan.dots))
     actual = []
     prev = dp.Pose(0.0, 0.0, 0.0)

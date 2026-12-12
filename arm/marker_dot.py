@@ -239,14 +239,14 @@ def stage_grip(a, arm):
     return 0
 
 
-def go_hover(a, arm, pen_offset, spot):
+def go_hover(a, arm, pen_offset, spot, slack=0.02):
     """Move to the hover point above the dot spot, after checking with forward kinematics that the
     straight joint-space path keeps the marker tip off the floor (assuming it may be 2 cm longer)."""
     x, el = spot
     q = mg.solve_el((x, 0.0, a.floor_z + a.hover), pen_offset, el)
     target = mg.q_to_servo(q) + [arm.cmd[5]]
-    low = mg.check_clearance(arm.cmd, target, pen_offset, a.floor_z)
-    print('   path clearance: tip stays >= %.0f mm above the floor (with 2 cm margin)' % (low * 1000))
+    low = mg.check_clearance(arm.cmd, target, pen_offset, a.floor_z, slack=slack)
+    print('   path clearance: tip stays >= %.0f mm above the floor (with %.0f mm margin)' % (low * 1000, slack * 1000))
     arm.move(target, label='to hover')
     return q
 
