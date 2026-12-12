@@ -331,3 +331,9 @@ the reasons if not): `bash ~/run_setup.sh` once, valid for 24 h while the grippe
 The tick box replaces the `YES` prompt (the UI passes `--yes`); all other `dot_shape.py` safety checks still run.
 The server listens on 127.0.0.1 only, accepts JSON POSTs from its own origin only, and draws only the shapes listed
 in `SHAPES` in `ui/server.py` (add a shape there and an icon in `index.html`).
+
+The page also has a **Re-run marker setup** button: a step-by-step panel (move to hand-over pose, put the marker in,
+close the gripper 10 degrees per press, lower the marker 4 mm per press and say when it touches). After a touch the
+probe backs off 2 mm and asks once more, so the measured length is as exact as with 2 mm steps. The buttons answer the
+same prompts as `arm/marker_dot.py all`; the page may only send the answers listed in `SETUP_KEYS` in `ui/server.py`.
+Use `--grip-step` / `--probe-step 2` on `marker_dot.py` for finer steps.

@@ -25,9 +25,17 @@
   .notice { border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; font-size: 16px; border: 1px solid var(--line); background: var(--card); }
   .notice.warn { background: var(--warn-bg); border-color: var(--warn); } .notice.bad { background: var(--bad-bg); border-color: var(--bad); } .notice.ok { background: var(--ok-bg); border-color: var(--ok); }
   .notice ul { margin: 6px 0 0 20px; padding: 0; } .notice code { background: rgba(127,127,127,.18); padding: 1px 6px; border-radius: 4px; }
-  #checklist { display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 17px; }
+  #checklist { font-size: 17px; }
   #checklist span.ok::before { content: "✓ "; color: var(--ok); font-weight: 700; }
   #checklist span.no::before { content: "✗ "; color: var(--bad); font-weight: 700; }
+  button.sec { font: inherit; font-size: 16px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+  button.sec:disabled { opacity: .5; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  .btns { display: grid; gap: 12px; margin-top: 14px; }
+  .btns button { font: inherit; font-size: 22px; font-weight: 700; border: 0; border-radius: 14px; padding: 18px; color: #fff; background: var(--accent); cursor: pointer; }
+  .btns button.alt { background: var(--card); color: var(--ink); border: 2px solid var(--line); font-weight: 600; }
+  .btns button.touch { background: var(--ok); }
+  .btns button.danger { background: var(--bad); }
   .shapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px; }
   .shape { background: var(--card); border: 2px solid var(--line); border-radius: 16px; padding: 18px; text-align: center; cursor: pointer; font: inherit; color: inherit; }
   .shape:hover:not(:disabled) { border-color: var(--accent); }
@@ -64,11 +72,28 @@
 
   <section id="pick">
     <div class="shapes" id="shapes"></div>
-    <div class="panel" id="checklist" aria-live="polite"></div>
+    <div class="panel">
+      <div class="row">
+        <div id="checklist" aria-live="polite" style="display:flex;flex-wrap:wrap;gap:8px 28px"></div>
+        <button class="sec" id="rerun" disabled>Re-run marker setup</button>
+      </div>
+      <label class="check" style="margin-top:12px;font-size:16px" id="rerun-confirm" hidden><input type="checkbox" id="setup-confirm">
+        <span>Nothing is in the arm's way and I have a hand near the power switch.</span></label>
+    </div>
     <div class="panel">
       <label class="check"><input type="checkbox" id="confirm">
         <span id="confirm-text">The floor in front of the robot is clear and I have a hand near the power switch.</span></label>
       <button class="go" id="go" disabled>Choose a shape</button>
+    </div>
+  </section>
+
+  <section id="wizard" hidden>
+    <div class="panel">
+      <div class="big" id="wz-title">Marker setup</div>
+      <div id="wz-text" style="margin-top:6px"></div>
+      <div class="btns" id="wz-btns"></div>
+      <button class="stop" id="wz-stop" style="font-size:22px;padding:14px">STOP the setup</button>
+      <details><summary>Details</summary><pre id="wz-log"></pre></details>
     </div>
   </section>
 
@@ -126,7 +151,10 @@ function render() {
   renderShapes();
   const sel = state.selected, plan = sel && state.plans[sel];
   const label = (state.shapes.find(s => s.id === sel) || {}).label;
-  $('run').hidden = !state.running; $('pick').hidden = state.running;
+  const setupRun = state.running && state.kind === 'setup', shapeRun = state.running && state.kind !== 'setup';
+  $('run').hidden = !shapeRun; $('wizard').hidden = !setupRun; $('pick').hidden = state.running;
+  $('rerun').disabled = !(state.driver && !state.running && $('setup-confirm').checked);
+  $('rerun-confirm').hidden = false;
   if (plan && plan.floor_w)
     $('confirm-text').textContent = 'The floor is clear (' + plan.floor_w.toFixed(1) + ' × ' + plan.floor_h.toFixed(1) + ' m around the robot, with paper in front) and I have a hand near the power switch.';
   const ready = sel && state.driver && state.setupOk && $('confirm').checked && !state.running;
@@ -138,7 +166,7 @@ async function refresh() {
   try {
     const s = await api('/api/status');
     state.shapes = s.shapes; state.driver = s.driver; state.setupOk = !!s.setup.ok;
-    state.running = s.job.state === 'running';
+    state.running = s.job.state === 'running'; state.kind = s.job.kind;
     pill('pill-driver', s.driver ? 'ok' : 'bad', s.driver ? 'Robot ready' : 'Robot not running');
     pill('pill-setup', s.setup.ok ? 'ok' : (s.driver ? 'warn' : 'bad'), s.setup.ok ? 'Marker ready' : 'Marker setup needed');
     const c = s.setup.checks || {};
@@ -151,7 +179,7 @@ async function refresh() {
     else if (s.job.state === 'stopped') notice('warn', '<b>Stopped.</b> ' + esc(s.job.message));
     else if (s.job.state === 'failed') notice('bad', '<b>The run did not finish.</b> ' + esc(s.job.message));
     else notice('', '');
-    if (state.running) await refreshJob(s.job);
+    if (state.running) await (s.job.kind === 'setup' ? refreshSetup(s.job) : refreshJob(s.job));
     render();
   } catch (e) { pill('pill-driver', 'bad', 'UI lost the server'); }
 }
@@ -166,6 +194,60 @@ async function refreshJob(j) {
   $('run-sub').textContent = total ? 'Dot ' + full.dot + ' of ' + total : 'Starting up — checking the marker setup…';
 }
 
+const STEPS = {
+  confirm: ['Ready to move the arm', 'The arm moves to the hand-over pose and opens the gripper. Keep your hands clear until it stops.',
+            [['yes', 'Move the arm', '']]],
+  insert: ['Put the marker in the gripper', 'Place the marker between the open fingers, pointing DOWN, with about 2 cm sticking out past the fingertips. Hold it there.',
+           [['enter', 'The marker is in place', '']]],
+  grip: ['Close the gripper', 'Press <b>Close more</b> until the marker is held firmly (10° per press), then tug it gently: it must not slip or turn.',
+         [['more', 'Close more', ''], ['firm', 'It is held firmly', 'touch'], ['reopen', 'Open it and start over', 'alt']]],
+  refine: ['Check the touch', 'The marker backed off 2 mm. Is it still touching the floor?',
+           [['touching', 'Yes, still touching', 'touch'], ['no', 'No, it is off the floor', '']]]
+};
+let lastPrompt = null;
+async function refreshSetup(j) {
+  const full = await api('/api/job?since=' + logNext);
+  logNext = full.next;
+  const log = $('wz-log'); log.textContent += full.log.join('\n') + (full.log.length ? '\n' : ''); log.scrollTop = log.scrollHeight;
+  let title = 'Working…', text = 'The arm is moving. Keep clear and wait for the next step.', btns = [];
+  if (full.prompt === 'probe') {
+    const i = full.prompt_info || {};
+    title = 'Lower the marker to the floor';
+    text = 'Each press lowers it ' + i.down_mm + ' mm' + (i.above_mm != null ? ' (about ' + i.above_mm + ' mm above where the floor should be)' : '') +
+           '. Press <b>It touches the floor</b> the moment the marker tip touches.';
+    btns = [['lower', 'Lower ' + i.down_mm + ' mm', ''], ['touch', 'It touches the floor', 'touch'], ['quit', 'Lift and quit', 'alt']];
+  } else if (full.prompt && STEPS[full.prompt]) { [title, text, btns] = STEPS[full.prompt]; }
+  const key = full.prompt + '|' + (full.prompt_info || {}).above_mm;
+  if (key !== lastPrompt) {
+    lastPrompt = key;
+    $('wz-title').textContent = title; $('wz-text').innerHTML = text;
+    const box = $('wz-btns'); box.innerHTML = '';
+    for (const [k, label, cls] of btns) {
+      const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.dataset.key = k;
+      b.onclick = () => sendKey(k); box.appendChild(b);
+    }
+  }
+}
+async function sendKey(k) {
+  for (const b of $('wz-btns').children) b.disabled = true;          // one answer per step
+  const r = await api('/api/setup/input', {key: k});
+  if (!r.ok) lastPrompt = null;                                       // rebuild the buttons from the real state
+  refresh();
+}
+document.addEventListener('keydown', e => {                           // Enter = first button, T = touches (never on key repeat)
+  if (e.repeat || state.kind !== 'setup' || !state.running || e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return;
+  const bs = [...$('wz-btns').children].filter(b => !b.disabled);
+  const pick = e.key === 'Enter' ? bs[0] : (e.key === 't' || e.key === 'T') ? bs.find(b => b.dataset.key === 'touch') : null;
+  if (pick) { e.preventDefault(); pick.click(); }
+});
+$('setup-confirm').onchange = render;
+$('rerun').onclick = async () => {
+  const r = await api('/api/setup/start', {confirm: $('setup-confirm').checked});
+  if (!r.ok) { notice('bad', '<b>Could not start the setup.</b> ' + esc(r.error || '')); return; }
+  $('setup-confirm').checked = false; $('wz-log').textContent = ''; logNext = 0; lastPrompt = null;
+  state.running = true; state.kind = 'setup'; render(); refresh();
+};
+$('wz-stop').onclick = async () => { await api('/api/stop', {}); refresh(); };
 $('confirm').onchange = render;
 $('go').onclick = async () => {
   $('go').disabled = true;

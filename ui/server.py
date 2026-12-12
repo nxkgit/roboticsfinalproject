@@ -14,6 +14,7 @@
 # Python standard library only; the page uses no outside resources, so it works offline.
 # ---------------------------------------------------------
 import argparse
+import codecs
 import json
 import os
 import re
@@ -38,6 +39,31 @@ DONE_RE = re.compile(r'^finished (\d+) dot\(s\)\. Dot position error from odomet
 PLAN_DOTS_RE = re.compile(r'(\d+) dots')
 PLAN_FLOOR_RE = re.compile(r'floor the robot body needs: ([\d.]+) x ([\d.]+) m')
 PLAN_TIME_RE = re.compile(r'about (\d+) s')
+
+# Prompts of arm/marker_dot.py (they end the unfinished last line of its output) and the keys the page may send.
+SETUP_PROMPTS = [
+    ('refine', re.compile(r'Does the marker still touch the floor\? t = yes, Enter = no: $')),
+    ('probe', re.compile(r'\(([+-]\d+) mm vs floor\)\.\s+Enter = down (\d+) mm, t = marker touches floor, q = lift and quit: $')),
+    ('grip', re.compile(r'Enter = close more, d = marker is held firmly, o = reopen: $')),
+    ('insert', re.compile(r'Press Enter when the marker is in place and you are holding it: $')),
+    ('confirm', re.compile(r'Type YES to continue: $')),
+]
+SETUP_KEYS = {          # prompt id -> {key sent by the page: text written to the script}
+    'confirm': {'yes': 'YES'},
+    'insert': {'enter': ''},
+    'grip': {'more': '', 'firm': 'd', 'reopen': 'o'},
+    'probe': {'lower': '', 'touch': 't', 'quit': 'q'},
+    'refine': {'touching': 't', 'no': ''},
+}
+
+
+def find_prompt(partial):
+    """(prompt id, regex match) if the unfinished last line of the script's output is one of its prompts."""
+    for pid, rx in SETUP_PROMPTS:
+        m = rx.search(partial)
+        if m:
+            return pid, m
+    return None, None
 
 
 # ---------------------------------------------------------
@@ -77,7 +103,7 @@ def parse_plan(text):
     return out
 
 
-def summarize(lines, code, stopped_by_user, running):
+def summarize(lines, code, stopped_by_user, running, kind='shape'):
     """State of a job from its output lines: dict(state, dot, dots, message, error_mean, error_max)."""
     dot = dots = 0
     done = None
@@ -89,18 +115,21 @@ def summarize(lines, code, stopped_by_user, running):
         m = DONE_RE.match(ln)
         if m:
             done = (float(m.group(2)), float(m.group(3)))
-        if ln.startswith(('ABORTED', 'STOPPED', 'refused', 'cannot load', 'no saved', 'the arm needs')):
+        if ln.startswith(('ABORTED', 'STOPPED', 'refused', 'cannot load', 'no saved', 'the arm needs', 'reopened', 'no touch')):
             last_problem = ln
     # a multi-line setup message: keep the lines after "marker setup check failed"
     for i, ln in enumerate(lines):
         if 'marker setup check failed' in ln:
             last_problem = ' '.join(x.strip() for x in lines[i:i + 6] if x.strip().startswith(('ABORTED', '-', 'marker', 'run')) or 'setup check' in x)
-    res = {'dot': dot, 'dots': dots, 'message': '', 'error_mean': None, 'error_max': None}
+    res = {'dot': dot, 'dots': dots, 'message': '', 'error_mean': None, 'error_max': None, 'kind': kind}
     if running:
         res['state'] = 'running'
     elif stopped_by_user:
         res['state'] = 'stopped'
-        res['message'] = 'Stopped. The base stopped where it was.'
+        res['message'] = 'Stopped. The base stopped where it was.' if kind == 'shape' else 'Setup stopped. The arm stays where it is.'
+    elif kind == 'setup' and code == 0 and any(ln.startswith('done:') for ln in lines):
+        res['state'] = 'done'
+        res['message'] = 'Marker gripped and measured.'
     elif code == 0 and done:
         res['state'] = 'done'
         res['error_mean'], res['error_max'] = done
@@ -117,11 +146,17 @@ def summarize(lines, code, stopped_by_user, running):
 # The one running job
 # ---------------------------------------------------------
 class Job(object):
+    """One subprocess at a time: a shape run (dot_shape.py) or the interactive marker setup (marker_dot.py all)."""
+
     def __init__(self):
         self.lock = threading.Lock()
         self.proc = None
+        self.kind = 'shape'
         self.shape = None
         self.lines = []
+        self.partial = ''
+        self.prompt = None          # id of the prompt the setup is waiting at
+        self.prompt_info = {}
         self.code = None
         self.stopped = False
         self.started = None
@@ -129,19 +164,49 @@ class Job(object):
     def running(self):
         return self.proc is not None and self.proc.poll() is None
 
+    def _spawn(self, kind, cmd, shape=None):
+        self.lines, self.partial, self.prompt, self.prompt_info = [], '', None, {}
+        self.code, self.stopped, self.shape, self.kind = None, False, shape, kind
+        self.started = time.time()
+        self.proc = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.PIPE if kind == 'setup' else subprocess.DEVNULL,
+                                     bufsize=0, start_new_session=True)
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+
     def start(self, shape):
         with self.lock:
             if self.running():
-                return False, 'a shape is already being drawn'
+                return False, 'something is already running'
             if shape not in ALLOWED:
                 return False, 'unknown shape'
-            cmd = [sys.executable, '-u', os.path.join(REPO, 'src', 'dot_shape.py'), shape, '--yes']
-            self.lines, self.code, self.stopped, self.shape = [], None, False, shape
-            self.started = time.time()
-            self.proc = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                         stdin=subprocess.DEVNULL, universal_newlines=True, bufsize=1,
-                                         start_new_session=True)
-            threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+            self._spawn('shape', [sys.executable, '-u', os.path.join(REPO, 'src', 'dot_shape.py'), shape, '--yes'], shape)
+            return True, ''
+
+    def start_setup(self):
+        with self.lock:
+            if self.running():
+                return False, 'something is already running'
+            self._spawn('setup', [sys.executable, '-u', os.path.join(REPO, 'arm', 'marker_dot.py'), 'all',
+                                  '--pen-offset', '0.09', '--hover', '0.04'])
+            return True, ''
+
+    def send(self, key):
+        """Answer the setup's current prompt with one of the whitelisted keys."""
+        with self.lock:
+            if self.kind != 'setup' or not self.running() or self.prompt is None:
+                return False, 'the setup is not waiting for an answer'
+            text = SETUP_KEYS.get(self.prompt, {}).get(key)
+            if text is None:
+                return False, 'that answer does not fit this step'
+            self.prompt, self.prompt_info = None, {}
+            # a piped program does not echo the answer: log the finished prompt line with it
+            self.lines.append('%s%s' % (self.partial.rstrip(), ' ' + text if text else ' (Enter)'))
+            self.partial = ''
+            try:
+                self.proc.stdin.write((text + '\n').encode())
+                self.proc.stdin.flush()
+            except (OSError, ValueError):
+                return False, 'the setup has ended'
             return True, ''
 
     def _read(self, proc):
@@ -150,16 +215,31 @@ class Job(object):
             log = open(LOG_PATH, 'w')
         except OSError:
             log = None
-        for line in proc.stdout:
-            line = line.rstrip('\n')
+        dec = codecs.getincrementaldecoder('utf-8')('replace')
+        while True:
+            chunk = proc.stdout.read(4096)          # returns as soon as some output is there
+            if not chunk:
+                break
+            text = self.partial + dec.decode(chunk)
+            *done, rest = text.split('\n')
             with self.lock:
-                self.lines.append(line)
+                self.lines.extend(x.rstrip('\r') for x in done)
                 del self.lines[:-MAX_LINES]
+                self.partial = rest
+                if self.kind == 'setup':
+                    pid, m = find_prompt(rest)
+                    self.prompt = pid
+                    self.prompt_info = {'above_mm': int(m.group(1)), 'down_mm': int(m.group(2))} if pid == 'probe' else {}
             if log:
-                log.write(line + '\n')
+                for x in done:
+                    log.write(x + '\n')
                 log.flush()
         proc.wait()
         with self.lock:
+            if self.partial:
+                self.lines.append(self.partial)
+                self.partial = ''
+            self.prompt = None
             self.code = proc.returncode
         if log:
             log.close()
@@ -187,9 +267,11 @@ class Job(object):
         with self.lock:
             lines = list(self.lines)
             code, stopped, running = self.code, self.stopped, self.running()
-            shape = self.shape
-        res = summarize(lines, code, stopped, running)
+            shape, kind, prompt, info = self.shape, self.kind, self.prompt, dict(self.prompt_info)
+        res = summarize(lines, code, stopped, running, kind)
         res['shape'] = shape
+        res['prompt'] = prompt
+        res['prompt_info'] = info
         res['log'] = lines[since:]
         res['next'] = len(lines)
         return res
@@ -326,6 +408,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(409, {'error': 'the robot driver is not running'})
                 return
             ok, msg = JOB.start(str(body.get('shape', '')))
+            self._send(200 if ok else 409, {'ok': ok, 'error': msg})
+        elif self.path == '/api/setup/start':
+            if body.get('confirm') is not True:
+                self._send(400, {'error': 'the floor-clear confirmation is required'})
+                return
+            if not PROBE.driver_up():
+                self._send(409, {'error': 'the robot driver is not running'})
+                return
+            ok, msg = JOB.start_setup()
+            self._send(200 if ok else 409, {'ok': ok, 'error': msg})
+        elif self.path == '/api/setup/input':
+            ok, msg = JOB.send(str(body.get('key', '')))
             self._send(200 if ok else 409, {'ok': ok, 'error': msg})
         elif self.path == '/api/stop':
             self._send(200, {'ok': JOB.stop()})

@@ -237,6 +237,13 @@ class TestSetupPreflight(unittest.TestCase):
         with self.assertRaises(mg.PlanError):
             mg.check_clearance(floor, floor, po, 0.0, slack=0.006)
 
+    def test_setup_steps_default_to_10_deg_and_4_mm(self):
+        a = md.parse_args(['dot', '--pen-offset', '0.09'])
+        self.assertEqual((a.grip_step, a.probe_step), (10.0, 4.0))
+        self.assertEqual(md.parse_args(['dot', '--pen-offset', '0.09', '--probe-step', '2']).probe_step, 2.0)
+        self.assertEqual(md.parse_args(['dot', '--pen-offset', '0.09', '--probe-step', '3.5']).probe_step, 4.0)
+        self.assertEqual(md.parse_args(['dot', '--pen-offset', '0.09', '--grip-step', '50']).grip_step, 15.0)
+
     def test_future_stamp(self):
         c = dict(self.GOOD, probe_time=self.NOW + 3600)
         self.assertTrue(any('future' in p for p in mg.setup_problems(c, self.NOW, 148.0)))

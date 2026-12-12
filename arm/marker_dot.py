@@ -53,12 +53,16 @@ def parse_args(argv=None):
     ap.add_argument('--press', type=float, default=1.0, help='mm to push past the probed touch point (keep tiny)')
     ap.add_argument('--grip-open', type=float, default=30.0, help='gripper servo angle when open (30-180)')
     ap.add_argument('--grip-closed', type=float, default=180.0, help='gripper servo angle limit when closing')
+    ap.add_argument('--grip-step', type=float, default=10.0, help='degrees the gripper closes per Enter (default 10)')
+    ap.add_argument('--probe-step', type=float, default=4.0, help='mm the probe lowers per Enter (default 4; 2 or 4)')
     ap.add_argument('--joint-speed', type=float, default=20.0, help='deg/s for free moves (capped at 30)')
     ap.add_argument('--descent-speed', type=float, default=0.01, help='m/s for vertical moves (capped at 0.02)')
     ap.add_argument('--yes', action='store_true', help='skip the YES prompt (unattended; use with care)')
     a = ap.parse_args(argv)
     a.joint_speed = min(a.joint_speed, 30.0)
     a.descent_speed = min(a.descent_speed, 0.02)
+    a.grip_step = max(1.0, min(15.0, a.grip_step))
+    a.probe_step = 2.0 if a.probe_step < 3.0 else 4.0
     a.grip_open = max(mg.GRIP_MIN, min(mg.GRIP_MAX, a.grip_open))
     a.grip_closed = max(mg.GRIP_MIN, min(mg.GRIP_MAX, a.grip_closed))
     if a.stage in ('probe', 'dot', 'all', 'lift') and a.pen_offset is None and not (a.stage == 'dot' and os.path.exists(CALIB)):
@@ -216,7 +220,7 @@ def stage_grip(a, arm):
     print('(about 2 cm or more, so the gripper never touches the floor).')
     input('Press Enter when the marker is in place and you are holding it: ')
     angle = arm.cmd[5]
-    step = 5.0 if a.grip_closed >= a.grip_open else -5.0
+    step = a.grip_step if a.grip_closed >= a.grip_open else -a.grip_step
     while True:
         angle = angle + step
         if (step > 0 and angle > a.grip_closed) or (step < 0 and angle < a.grip_closed):
@@ -274,9 +278,9 @@ def stage_lift(a, arm):
 def stage_probe(a, arm):
     spot = choose_spot(a, a.pen_offset)
     x, el = spot
-    confirm(a, 'PROBE: the arm moves over the floor spot (x=%.3f m ahead, marker %.0f deg), then lowers in 2 mm steps\n'
+    confirm(a, 'PROBE: the arm moves over the floor spot (x=%.3f m ahead, marker %.0f deg), then lowers in %.0f mm steps\n'
                'at the end. You say when the marker touches. Floor under it clear, hand near the power switch.'
-            % (x, -math.degrees(el)))
+            % (x, -math.degrees(el), a.probe_step))
     q = go_hover(a, arm, a.pen_offset, spot)
     z = a.floor_z + a.hover
     grip = arm.cmd[5]
@@ -284,14 +288,24 @@ def stage_probe(a, arm):
     z_lowest = a.floor_z - 0.06      # the model may go below the floor: the real marker is shorter than assumed
     try:
         while z > z_lowest:
-            z_next = z - 0.002
+            z_next = z - a.probe_step / 1000.0
             qs = mg.vertical_path(x, 0.0, z, z_next, a.pen_offset, q, step=0.002, elevation=el)
             arm.follow(qs, grip, 0.002 / a.descent_speed, label='z=%.3f' % z_next)
             q, z = qs[-1], z_next
-            ans = input('   model z=%.3f m (%+.0f mm vs floor).  Enter = down 2 mm, t = marker touches floor, '
-                        'q = lift and quit: ' % (z, (z - a.floor_z) * 1000)).strip().lower()
+            ans = input('   model z=%.3f m (%+.0f mm vs floor).  Enter = down %.0f mm, t = marker touches floor, '
+                        'q = lift and quit: ' % (z, (z - a.floor_z) * 1000, a.probe_step)).strip().lower()
             if ans == 't':
                 contact = z
+                if a.probe_step > 2.0:
+                    # a 4 mm step may have pressed up to 4 mm into the floor: back off 2 mm and ask again, so the
+                    # result is as exact as with 2 mm steps and the marker is not left pressed down
+                    zb = z + 0.002
+                    qs = mg.vertical_path(x, 0.0, z, zb, a.pen_offset, q, step=0.002, elevation=el)
+                    arm.follow(qs, grip, 0.002 / a.descent_speed, label='back off 2 mm')
+                    q, z = qs[-1], zb
+                    again = input('   Backed off 2 mm. Does the marker still touch the floor? t = yes, Enter = no: ').strip().lower()
+                    if again == 't':
+                        contact = zb
                 break
             if ans == 'q':
                 break

@@ -2,6 +2,7 @@
 # Unit tests for the pure helpers in ui/server.py (no ROS, no robot).
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -72,6 +73,71 @@ class TestJobRules(unittest.TestCase):
 
     def test_only_square_and_triangle(self):
         self.assertEqual(ui.ALLOWED, {'square', 'triangle'})
+
+
+class TestSetupPrompts(unittest.TestCase):
+    def test_real_prompts_are_recognised(self):
+        cases = [('Type YES to continue: ', 'confirm'),
+                 ('Press Enter when the marker is in place and you are holding it: ', 'insert'),
+                 ('   Enter = close more, d = marker is held firmly, o = reopen: ', 'grip'),
+                 ('   model z=0.034 m (+34 mm vs floor).  Enter = down 4 mm, t = marker touches floor, q = lift and quit: ', 'probe'),
+                 ('   Backed off 2 mm. Does the marker still touch the floor? t = yes, Enter = no: ', 'refine')]
+        for text, want in cases:
+            self.assertEqual(ui.find_prompt(text)[0], want, text)
+        self.assertEqual(ui.find_prompt('   to hand-over pose      servo error max 1.2 deg')[0], None)
+
+    def test_probe_prompt_reports_the_step(self):
+        pid, m = ui.find_prompt('model z=0.010 m (+10 mm vs floor).  Enter = down 4 mm, t = marker touches floor, q = lift and quit: ')
+        self.assertEqual((int(m.group(1)), int(m.group(2))), (10, 4))
+
+    def test_every_key_maps_to_a_safe_answer(self):
+        for pid, keys in ui.SETUP_KEYS.items():
+            self.assertIn(pid, [p for p, _ in ui.SETUP_PROMPTS])
+            for text in keys.values():
+                self.assertIn(text, ('', 'YES', 'd', 'o', 't', 'q'))
+
+    def test_summarize_setup(self):
+        self.assertEqual(ui.summarize(['done: 1 dot(s)'], 0, False, False, 'setup')['state'], 'done')
+        self.assertEqual(ui.summarize(['no touch recorded; the marker is back at hover.'], 1, False, False, 'setup')['state'], 'failed')
+
+
+class TestInteractiveJob(unittest.TestCase):
+    """Drives Job with a fake script that prints the setup's prompts (no robot, no ROS)."""
+    FAKE = ("import sys\n"
+            "print('=== grip ===')\n"
+            "a = input('Type YES to continue: ')\n"
+            "b = input('   Enter = close more, d = marker is held firmly, o = reopen: ')\n"
+            "print('got', repr(a), repr(b))\n"
+            "print('done: 1 dot(s)')\n")
+
+    def wait(self, cond, t=5.0):
+        t0 = time.time()
+        while time.time() - t0 < t:
+            if cond():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_prompt_answer_and_finish(self):
+        job = ui.Job()
+        job._spawn('setup', [sys.executable, '-u', '-c', self.FAKE])
+        self.assertTrue(self.wait(lambda: job.snapshot()['prompt'] == 'confirm'))
+        self.assertFalse(job.send('lower')[0])             # wrong answer for this step is refused
+        self.assertTrue(job.send('yes')[0])
+        self.assertTrue(self.wait(lambda: job.snapshot()['prompt'] == 'grip'))
+        self.assertTrue(job.send('firm')[0])
+        self.assertTrue(self.wait(lambda: job.snapshot()['state'] == 'done'))
+        snap = job.snapshot()
+        self.assertIn("got 'YES' 'd'", snap['log'])
+        self.assertIsNone(snap['prompt'])
+        self.assertFalse(job.send('yes')[0])               # nothing is waiting any more
+
+    def test_cannot_start_two(self):
+        job = ui.Job()
+        job._spawn('setup', [sys.executable, '-u', '-c', self.FAKE])
+        self.assertFalse(job.start_setup()[0])
+        self.assertFalse(job.start('square')[0])
+        job.stop()
 
 
 if __name__ == '__main__':
