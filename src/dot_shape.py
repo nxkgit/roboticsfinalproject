@@ -94,7 +94,7 @@ def resolve_geometry(a):
         if a.pen_offset is None:
             return False, ('no --dot-ahead and no saved pen offset: run `python3 arm/marker_dot.py all` first, '
                            'or pass --dot-ahead (and --pen-offset for the arm)')
-        x, el = md.choose_spot(arm_args(a), a.pen_offset)
+        x, el, a.spot_from_probe = md.calibrated_spot(arm_args(a), a.pen_offset)
         a.dot_ahead, a.elevation = x, el
     if not a.no_arm and not a.dry_run:
         if a.pen_offset is None:
@@ -223,7 +223,7 @@ class Base(object):
 
 
 def run(a, plan):
-    from marker_dot import Arm, drop_dot, go_hover, choose_spot, preflight  # noqa: F401  (arm import is cheap; Arm made below)
+    from marker_dot import Arm, drop_dot, go_hover, calibrated_spot, preflight  # noqa: F401  (arm import is cheap; Arm made below)
     arm = spot = q_hover = ma = None
     if not a.no_arm:
         # Setup check first: nothing (base or arm) moves unless the marker was gripped and probed
@@ -240,7 +240,10 @@ def run(a, plan):
     odom0 = base.get()
     print('start pose in odom: x %.3f y %.3f yaw %.1f deg' % (odom0[0], odom0[1], math.degrees(odom0[2])))
     if arm is not None:
-        spot = choose_spot(ma, a.pen_offset)
+        sx, sel, from_probe = calibrated_spot(ma, a.pen_offset)
+        spot = (sx, sel)
+        print('dot spot: x %.3f m, marker %.0f deg (%s)' % (sx, -math.degrees(sel),
+              'the spot the probe measured the floor at' if from_probe else 'NOT the probe spot: re-run the setup'))
         q_hover = go_hover(ma, arm, a.pen_offset, spot, slack=PROBED_SLACK)
     n = len(plan.dots) if a.only is None else min(a.only, len(plan.dots))
     actual = []

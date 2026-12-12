@@ -309,6 +309,16 @@ class Probe(object):
 
     @staticmethod
     def setup_check():
+        # Never read the arm while a run is going or starting: two readers on the driver's serial port made the
+        # run's own CurrentAngle call fail. ARM_LOCK is also held while a run is started (see the POST handlers),
+        # so a check that is already in flight finishes first and no new one starts after.
+        with ARM_LOCK:
+            if JOB.running():
+                return {'ok': True, 'problems': [], 'busy': True, 'checks': {'gripped': True, 'probed': True, 'holding': True}}
+            return Probe._read_setup_status()
+
+    @staticmethod
+    def _read_setup_status():
         try:
             r = subprocess.run([sys.executable, os.path.join(REPO, 'arm', 'setup_status.py')],
                                capture_output=True, text=True, timeout=15, cwd=REPO)
@@ -329,6 +339,7 @@ class Probe(object):
 
 JOB = Job()
 PROBE = Probe()
+ARM_LOCK = threading.Lock()
 EXTRA_HOSTS = []
 
 
@@ -411,7 +422,8 @@ class Handler(BaseHTTPRequestHandler):
             if not PROBE.driver_up():
                 self._send(409, {'error': 'the robot driver is not running'})
                 return
-            ok, msg = JOB.start(str(body.get('shape', '')))
+            with ARM_LOCK:
+                ok, msg = JOB.start(str(body.get('shape', '')))
             self._send(200 if ok else 409, {'ok': ok, 'error': msg})
         elif self.path == '/api/setup/start':
             if body.get('confirm') is not True:
@@ -420,7 +432,8 @@ class Handler(BaseHTTPRequestHandler):
             if not PROBE.driver_up():
                 self._send(409, {'error': 'the robot driver is not running'})
                 return
-            ok, msg = JOB.start_setup()
+            with ARM_LOCK:
+                ok, msg = JOB.start_setup()
             self._send(200 if ok else 409, {'ok': ok, 'error': msg})
         elif self.path == '/api/setup/input':
             ok, msg = JOB.send(str(body.get('key', '')))

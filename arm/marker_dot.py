@@ -109,6 +109,22 @@ def preflight_checks(arm):
     return mg.setup_checks(calib, now, grip_now), mg.setup_problems(calib, now, grip_now)
 
 
+def calibrated_spot(a, pen_offset):
+    """(x, elevation_rad, from_probe): the spot the probe measured the floor at, when the saved one is still reachable
+    at this run's hover; otherwise the best spot. Drawing exactly where the floor was measured keeps the arm model's
+    small pose-dependent errors out of the result (a spot 3 cm / 5 degrees away can be 1-2 mm off the floor)."""
+    d = load_calib()
+    if 'x' in d and 'elevation' in d:
+        x, el = float(d['x']), float(d['elevation'])
+        try:
+            if mg.spot_ok(x, 0.0, a.floor_z, a.hover, pen_offset, el):
+                return x, el, True
+        except (mg.PlanError, ValueError):
+            pass
+    x, el = choose_spot(a, pen_offset)
+    return x, el, False
+
+
 def choose_spot(a, pen_offset):
     """(x, elevation_rad) for the dot; refuses if the floor is out of reach."""
     el = math.radians(-abs(a.elevation)) if a.elevation is not None else None
@@ -147,7 +163,13 @@ class Arm(object):
     def read(self):
         # A servo that does not answer on the serial bus reads -1. The wrist servo often needs a moment
         # after a move, so retry for about 3 s (20 x 0.15 s); a servo that stays dead still stops the run.
-        return mg.read_valid(lambda: [float(v) for v in self.srv('').angles], tries=20, wait=0.15)
+        return mg.read_valid(self._read_once, tries=20, wait=0.15)
+
+    def _read_once(self):
+        try:
+            return [float(v) for v in self.srv('').angles]
+        except self.rospy.ServiceException:      # the driver did not answer this time: count it as a failed read
+            return []
 
     def send(self, servo6, dt):
         m = self.ArmJoint()
@@ -360,8 +382,8 @@ def stage_dot(a, arm):
     if pen_offset is None:
         print('no pen offset: pass --pen-offset or run probe first')
         return 1
-    spot = choose_spot(a, pen_offset)
-    x, el = spot
+    x, el, _ = calibrated_spot(a, pen_offset)
+    spot = (x, el)
     confirm(a, 'DOT: %d dot(s) at x=%.3f m ahead of the base, marker %.0f deg, pen offset %.3f m.\n'
                'The marker goes to the floor at %.0f mm/s. Floor clear, hand near the power switch.'
             % (a.count, x, -math.degrees(el), pen_offset, a.descent_speed * 1000))

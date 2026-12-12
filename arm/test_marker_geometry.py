@@ -323,6 +323,46 @@ class TestSetupPreflight(unittest.TestCase):
         off4, _ = self._probe(['', 't', ''])
         self.assertAlmostEqual(off4, 0.09 + 0.022 / abs(math.sin(el)), places=6)
 
+    def test_dot_spot_is_the_spot_the_probe_measured(self):
+        import json
+        import tempfile
+        real_calib = md.CALIB
+        md.CALIB = os.path.join(tempfile.mkdtemp(), 'calib.json')       # never touch the real calibration
+        try:
+            a = md.parse_args(['dot', '--pen-offset', '0.092', '--hover', '0.022', '--yes'])
+            json.dump({'x': 0.244, 'elevation': -math.radians(85)}, open(md.CALIB, 'w'))
+            x, el, from_probe = md.calibrated_spot(a, 0.092)
+            self.assertTrue(from_probe)
+            self.assertEqual((x, round(math.degrees(el))), (0.244, -85))
+            json.dump({'x': 0.40, 'elevation': -math.radians(85)}, open(md.CALIB, 'w'))     # out of reach: fall back
+            self.assertFalse(md.calibrated_spot(a, 0.092)[2])
+            json.dump({}, open(md.CALIB, 'w'))                                              # nothing saved: fall back
+            self.assertFalse(md.calibrated_spot(a, 0.092)[2])
+        finally:
+            md.CALIB = real_calib
+
+    def test_failed_service_call_is_retried_not_fatal(self):
+        class Rospy(object):
+            class ServiceException(Exception):
+                pass
+        calls = []
+
+        class FakeSrv(object):
+            def __call__(self, _):
+                calls.append(1)
+                if len(calls) < 3:
+                    raise Rospy.ServiceException('service [/CurrentAngle] returned no response')
+                return type('R', (), {'angles': [90, 90, 90, 90, 90, 150]})()
+        arm = md.Arm.__new__(md.Arm)
+        arm.rospy, arm.srv = Rospy, FakeSrv()
+        real_read_valid = mg.read_valid
+        mg.read_valid = lambda fn, tries=6, wait=0.05, sleep=None: real_read_valid(fn, tries, wait, sleep=lambda t: None)
+        try:
+            self.assertEqual(arm.read()[5], 150.0)
+        finally:
+            mg.read_valid = real_read_valid
+        self.assertEqual(len(calls), 3)
+
     def test_grip_start_zero_steps_up_from_open(self):
         a = md.parse_args(['grip', '--grip-start', '0'])
         self.assertIsNone(a.grip_start)

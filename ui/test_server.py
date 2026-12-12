@@ -2,6 +2,7 @@
 # Unit tests for the pure helpers in ui/server.py (no ROS, no robot).
 import os
 import sys
+import threading
 import time
 import unittest
 
@@ -99,6 +100,51 @@ class TestSetupPrompts(unittest.TestCase):
     def test_summarize_setup(self):
         self.assertEqual(ui.summarize(['done: 1 dot(s)'], 0, False, False, 'setup')['state'], 'done')
         self.assertEqual(ui.summarize(['no touch recorded; the marker is back at hover.'], 1, False, False, 'setup')['state'], 'failed')
+
+
+class TestArmLock(unittest.TestCase):
+    def test_setup_check_does_not_read_the_arm_while_a_run_is_going(self):
+        calls = []
+        real_read, real_running = ui.Probe._read_setup_status, ui.JOB.running
+        ui.Probe._read_setup_status = staticmethod(lambda: calls.append(1) or {'ok': False})
+        try:
+            ui.JOB.running = lambda: True
+            self.assertTrue(ui.Probe.setup_check().get('busy'))
+            self.assertEqual(calls, [])                      # the arm was not touched
+            ui.JOB.running = lambda: False
+            ui.Probe.setup_check()
+            self.assertEqual(calls, [1])
+        finally:
+            ui.Probe._read_setup_status, ui.JOB.running = real_read, real_running
+
+    def test_a_check_in_flight_delays_the_start_of_a_run(self):
+        started, release, order = threading.Event(), threading.Event(), []
+        real_read = ui.Probe._read_setup_status
+
+        def slow():
+            started.set()
+            release.wait(5)
+            order.append('check done')
+            return {'ok': True}
+        ui.Probe._read_setup_status = staticmethod(slow)
+        try:
+            t = threading.Thread(target=ui.Probe.setup_check)
+            t.start()
+            self.assertTrue(started.wait(5))
+
+            def start_run():
+                with ui.ARM_LOCK:                              # what the POST handlers do before JOB.start
+                    order.append('run starts')
+            u = threading.Thread(target=start_run)
+            u.start()
+            time.sleep(0.2)
+            self.assertEqual(order, [])                      # the run waits for the check
+            release.set()
+            t.join(5)
+            u.join(5)
+            self.assertEqual(order, ['check done', 'run starts'])
+        finally:
+            ui.Probe._read_setup_status = real_read
 
 
 class TestInteractiveJob(unittest.TestCase):
