@@ -110,6 +110,14 @@ class TestInteractiveJob(unittest.TestCase):
             "print('got', repr(a), repr(b))\n"
             "print('done: 1 dot(s)')\n")
 
+    def setUp(self):                      # never write over the real run log
+        import tempfile
+        self._log = ui.LOG_PATH
+        ui.LOG_PATH = os.path.join(tempfile.mkdtemp(), 'ui_test.log')
+
+    def tearDown(self):
+        ui.LOG_PATH = self._log
+
     def wait(self, cond, t=5.0):
         t0 = time.time()
         while time.time() - t0 < t:
