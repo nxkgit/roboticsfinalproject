@@ -310,6 +310,9 @@ moving on**. Corners are in-place turns (a square turns 90 degrees three times).
 | `arm/marker_geometry.py` | Pure planning: floor reach band, vertical lowering, clearance check |
 | `src/dot_plan.py` | Pure planning: dots along a `shapes/*.yaml` shape and the robot pose for each |
 | `src/dot_shape.py` | Runs it: drive, stop, drop a dot, repeat (`--dry-run`, `--no-arm`, `--only N`) |
+| `arm/press_ladder.py` | Arm-only test: a row of dots pressed deeper and deeper, to find how far past the touch point `--press` must go |
+| `scripts/` | `run_ui.sh`, `run_setup.sh`, `ros_env.sh` (copy to `~`, see the handoff) and `yahboom_driver_patch.diff` (driver changes made outside the repo) |
+| `docs/DOT_DRAWING_HANDOFF.md` | State, measurements, setup outside the repo, pitfalls and next steps for the dot drawing work |
 
 Order of a real run (the real master is local on the robot; type `YES` at each prompt):
 
