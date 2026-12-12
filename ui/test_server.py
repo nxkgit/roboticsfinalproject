@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Unit tests for the pure helpers in ui/server.py (no ROS, no robot).
 import os
+import re
 import sys
 import threading
 import time
@@ -115,7 +116,8 @@ class TestPromptsMatchTheScript(unittest.TestCase):
                 arg = node.args[0]
                 fmt = arg.left if isinstance(arg, ast.BinOp) else arg
                 self.assertIsInstance(fmt, ast.Constant, 'prompt must be a literal so the server can match it')
-                text = re.sub(r'%[-+0-9.]*[dfsg]', '10', fmt.value)
+                text = re.sub(r'%\+[0-9.]*[dfg]', '+10', fmt.value)      # signed numbers print as +10
+                text = re.sub(r'%[-0-9.]*[dfsg]', '10', text)
                 found.append(text)
         self.assertGreaterEqual(len(found), 5)
         for text in found:
