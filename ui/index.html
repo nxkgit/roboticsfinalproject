@@ -247,7 +247,9 @@ document.addEventListener('keydown', e => {                           // Enter =
 });
 $('setup-confirm').onchange = render;
 $('rerun').onclick = async () => {
+  $('rerun').disabled = true; $('rerun').textContent = 'Starting…';
   const r = await api('/api/setup/start', {confirm: $('setup-confirm').checked});
+  $('rerun').textContent = 'Re-run marker setup';
   if (!r.ok) { notice('bad', '<b>Could not start the setup.</b> ' + esc(r.error || '')); return; }
   $('setup-confirm').checked = false; $('wz-log').textContent = ''; logNext = 0; lastPrompt = null;
   state.running = true; state.kind = 'setup'; render(); refresh();

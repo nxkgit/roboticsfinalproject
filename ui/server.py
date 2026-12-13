@@ -319,15 +319,30 @@ class Probe(object):
                 return {'ok': True, 'problems': [], 'busy': True, 'checks': {'gripped': True, 'probed': True, 'holding': True}}
             return Probe._read_setup_status()
 
+    check_proc = None       # the setup_status.py child that is running now, so a start can cut it short
+
     @staticmethod
     def _read_setup_status():
         try:
-            r = subprocess.run([sys.executable, os.path.join(REPO, 'arm', 'setup_status.py')],
-                               capture_output=True, text=True, timeout=15, cwd=REPO)
-            return json.loads(r.stdout.strip().splitlines()[-1])
+            p = Probe.check_proc = subprocess.Popen([sys.executable, os.path.join(REPO, 'arm', 'setup_status.py')],
+                                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=REPO)
+            try:
+                out, _ = p.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+                raise
+            return json.loads(out.strip().splitlines()[-1])
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
             return {'ok': False, 'problems': ['could not read the arm'],
                     'checks': {'gripped': False, 'probed': False, 'holding': False}}
+
+    @staticmethod
+    def cancel_check():
+        """A run or the setup is about to start: drop an arm check that is in flight instead of waiting for it."""
+        p = Probe.check_proc
+        if p is not None and p.poll() is None:
+            p.kill()
 
     @staticmethod
     def plan(shape):
@@ -371,12 +386,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, ctype='application/json'):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(data)))
-        self.send_header('Cache-Control', 'no-store')
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(code)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass        # the browser closed the connection (reload, tab closed); nothing to do
 
     def _guard(self):
         if not host_ok(self.headers.get('Host'), EXTRA_HOSTS) or not origin_ok(self.headers.get('Origin'), EXTRA_HOSTS):
@@ -421,9 +439,10 @@ class Handler(BaseHTTPRequestHandler):
             if body.get('confirm') is not True:
                 self._send(400, {'error': 'the floor-clear confirmation is required'})
                 return
-            if not PROBE.driver_up():
+            if not PROBE.cached('driver', 3.0, PROBE.driver_up):
                 self._send(409, {'error': 'the robot driver is not running'})
                 return
+            PROBE.cancel_check()
             with ARM_LOCK:
                 ok, msg = JOB.start(str(body.get('shape', '')))
             self._send(200 if ok else 409, {'ok': ok, 'error': msg})
@@ -431,9 +450,10 @@ class Handler(BaseHTTPRequestHandler):
             if body.get('confirm') is not True:
                 self._send(400, {'error': 'the floor-clear confirmation is required'})
                 return
-            if not PROBE.driver_up():
+            if not PROBE.cached('driver', 3.0, PROBE.driver_up):
                 self._send(409, {'error': 'the robot driver is not running'})
                 return
+            PROBE.cancel_check()
             with ARM_LOCK:
                 ok, msg = JOB.start_setup()
             self._send(200 if ok else 409, {'ok': ok, 'error': msg})
