@@ -73,6 +73,8 @@ def parse_args(argv=None):
                          '(servo sag), so 0.015 fails the clearance check')
     ap.add_argument('--descent-speed', type=float, default=0.02, help='marker lowering/raising speed m/s (capped at 0.02)')
     ap.add_argument('--press', type=float, default=7.0, help='mm past the probed touch point (1 and 3 mm missed, 6 mm still missed some, 9 mm is too deep)')
+    ap.add_argument('--back-off', type=float, default=0.30,
+                    help='after the last dot, back the robot up this far (m, default 0.30 = about a foot) so it no longer covers the drawing; 0 = stay')
     ap.add_argument('--dwell', type=float, default=0.5, help='seconds the marker rests on the floor')
     a = ap.parse_args(argv)
     a.speed = max(0.01, min(a.speed, MAX_LINEAR))
@@ -267,6 +269,12 @@ def run(a, plan):
             planned = dp.dot_world(target, plan.dot_ahead)
             actual.append((i, math.hypot(dx - planned[0], dy - planned[1])))
             prev = plan.poses[i]
+        if a.back_off > 0:
+            # marker is still raised (drop_dot returns to hover): reverse along the heading, away from the drawing
+            d = min(a.back_off, 0.5)
+            cx, cy, cyaw = base.get()
+            print('backing up %.0f cm so the robot is off the drawing' % (d * 100))
+            base.translate_to(cx - d * math.cos(cyaw), cy - d * math.sin(cyaw), cyaw)
     finally:
         base.stop()
     errs = [e for _, e in actual]
