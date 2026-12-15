@@ -33,6 +33,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'arm'))
 import dot_plan as dp  # noqa: E402
 import shape_geometry as sg  # noqa: E402
+import letters  # noqa: E402
 
 SHAPES_DIR = os.path.normpath(os.path.join(HERE, '..', 'shapes'))
 MAX_LINEAR, MAX_ANGULAR = 0.15, 0.6      # hard caps, whatever the arguments say
@@ -51,6 +52,8 @@ class AbortRun(Exception):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description='Draw a shape as dots: drive, stop, drop a dot, repeat.')
     ap.add_argument('shape', nargs='?', default='square', help='name in shapes/ or a YAML path (default square)')
+    ap.add_argument('--text', default=None, metavar='WORD',
+                    help='draw a word instead of a shape: A-Z only, up to %d letters (see letters.py)' % letters.MAX_CHARS)
     ap.add_argument('--size', type=float, default=None,
                     help='longest side of the shape in metres (default: the shape file\'s dot_size, else 0.30)')
     ap.add_argument('--spacing', type=float, default=None,
@@ -286,9 +289,13 @@ def run(a, plan):
 def main(argv=None):
     a = parse_args(argv)
     try:
-        spec = sg.load_shape(a.shape, SHAPES_DIR)
+        if a.text is not None:
+            spec = letters.word_spec(a.text)
+            a.shape = 'word ' + spec['name'][len('text-'):]
+        else:
+            spec = sg.load_shape(a.shape, SHAPES_DIR)
     except Exception as e:  # noqa: BLE001
-        print('cannot load shape %s: %s' % (a.shape, e))
+        print('cannot load %s: %s' % (('word ' + repr(a.text)) if a.text is not None else 'shape ' + a.shape, e))
         return 1
     a.size = a.size if a.size is not None else float(spec.get('dot_size', 0.30))
     a.spacing = a.spacing if a.spacing is not None else float(spec.get('dot_spacing', 0.10))
