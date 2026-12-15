@@ -72,6 +72,12 @@
 
   <section id="pick">
     <div class="shapes" id="shapes"></div>
+    <div class="panel" id="wordbox">
+      <label for="word" style="font-weight:600">Or type a word to draw (letters A–Z, up to 10)</label>
+      <input id="word" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="HELLO"
+             style="display:block;width:100%;margin-top:8px;font:inherit;font-size:28px;letter-spacing:.15em;text-transform:uppercase;padding:10px 14px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink)">
+      <div id="word-meta" style="color:var(--muted);font-size:15px;margin-top:6px;min-height:22px"></div>
+    </div>
     <div class="panel">
       <div class="row">
         <div id="checklist" aria-live="polite" style="display:flex;flex-wrap:wrap;gap:8px 28px"></div>
@@ -116,7 +122,7 @@ const ICONS = {
   star: '<svg viewBox="0 0 120 120" aria-hidden="true"><polygon points="60,18 50,50 16,50 43,69 33,101 60,82 87,101 77,69 104,50 70,50" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="1 9" stroke-linecap="round"/><circle cx="60" cy="18" r="4"/><circle cx="50" cy="50" r="4"/><circle cx="16" cy="50" r="4"/><circle cx="43" cy="69" r="4"/><circle cx="33" cy="101" r="4"/><circle cx="60" cy="82" r="4"/><circle cx="87" cy="101" r="4"/><circle cx="77" cy="69" r="4"/><circle cx="104" cy="50" r="4"/><circle cx="70" cy="50" r="4"/></svg>'
 };
 const $ = id => document.getElementById(id);
-let state = {shapes: [], selected: null, driver: false, setupOk: false, running: false, plans: {}};
+let state = {word: '', shapes: [], selected: null, driver: false, setupOk: false, running: false, plans: {}};
 let logNext = 0, lastRunKey = null;
 
 async function api(path, body) {
@@ -136,7 +142,7 @@ function renderShapes() {
       const b = document.createElement('button');
       b.className = 'shape'; b.dataset.id = s.id;
       b.innerHTML = (ICONS[s.id] || '') + '<div class="name">' + esc(s.label) + '</div><div class="meta" id="meta-' + s.id + '"></div>';
-      b.onclick = () => { state.selected = s.id; if (!state.plans[s.id]) loadPlan(s.id); render(); };
+      b.onclick = () => { state.selected = s.id; $('word').value = ''; state.word = ''; $('word-meta').textContent = ''; if (!state.plans[s.id]) loadPlan(s.id); render(); };
       box.appendChild(b);
     }
   }
@@ -148,11 +154,28 @@ function renderShapes() {
   }
 }
 async function loadPlan(id) { state.plans[id] = await api('/api/plan?shape=' + id); render(); }
+const wordOk = w => /^[A-Z]{1,10}$/.test(w);
+let wordTimer = null;
+$('word').oninput = () => {
+  const el = $('word'), clean = el.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10);
+  const dropped = el.value.length > clean.length && el.value.toUpperCase() !== clean;
+  el.value = state.word = clean;
+  if (clean) state.selected = null;
+  $('word-meta').textContent = dropped ? 'Only the letters A–Z can be drawn.' : '';
+  clearTimeout(wordTimer);
+  if (wordOk(clean) && !state.plans['word:' + clean])
+    wordTimer = setTimeout(async () => { state.plans['word:' + clean] = await api('/api/plan?text=' + clean); render(); }, 300);
+  render();
+};
 
 function render() {
   renderShapes();
-  const sel = state.selected, plan = sel && state.plans[sel];
-  const label = (state.shapes.find(s => s.id === sel) || {}).label;
+  const word = wordOk(state.word) ? state.word : '';
+  const sel = word ? 'word' : state.selected, plan = word ? state.plans['word:' + word] : (sel && state.plans[sel]);
+  const label = word ? '“' + word + '”' : (state.shapes.find(s => s.id === sel) || {}).label;
+  $('word').disabled = state.running;
+  if (word && plan && plan.dots && !$('word-meta').textContent.startsWith('Only'))
+    $('word-meta').textContent = plan.dots + ' dots · about ' + Math.round(plan.seconds / 60) + ' min · needs ' + plan.floor_w.toFixed(1) + ' × ' + plan.floor_h.toFixed(1) + ' m of floor';
   const setupRun = state.running && state.kind === 'setup', shapeRun = state.running && state.kind !== 'setup';
   $('run').hidden = !shapeRun; $('wizard').hidden = !setupRun; $('pick').hidden = state.running;
   $('rerun').disabled = !(state.driver && !state.running && $('setup-confirm').checked);
@@ -161,7 +184,7 @@ function render() {
     $('confirm-text').textContent = 'The floor is clear (' + plan.floor_w.toFixed(1) + ' × ' + plan.floor_h.toFixed(1) + ' m around the robot, with paper in front) and I have a hand near the power switch.';
   const ready = sel && state.driver && state.setupOk && $('confirm').checked && !state.running;
   $('go').disabled = !ready;
-  $('go').textContent = sel ? 'Draw ' + label.toLowerCase() : 'Choose a shape';
+  $('go').textContent = sel ? 'Draw ' + (word ? label : label.toLowerCase()) : 'Choose a shape or type a word';
 }
 
 async function refresh() {
@@ -190,7 +213,7 @@ async function refreshJob(j) {
   const full = await api('/api/job?since=' + logNext);
   logNext = full.next;
   const log = $('log'); log.textContent += full.log.join('\n') + (full.log.length ? '\n' : ''); log.scrollTop = log.scrollHeight;
-  const total = full.dots || (state.plans[full.shape] || {}).dots || 0;
+  const total = full.dots || (state.plans[full.shape] || state.plans['word:' + state.word] || {}).dots || 0;
   $('bar').style.width = total ? Math.round(100 * full.dot / total) + '%' : '0';
   $('run-title').textContent = 'Drawing the ' + (full.shape || '') + '…';
   $('run-sub').textContent = total ? 'Dot ' + full.dot + ' of ' + total : 'Starting up — checking the marker setup…';
@@ -258,7 +281,8 @@ $('wz-stop').onclick = async () => { await api('/api/stop', {}); refresh(); };
 $('confirm').onchange = render;
 $('go').onclick = async () => {
   $('go').disabled = true;
-  const r = await api('/api/start', {shape: state.selected, confirm: $('confirm').checked});
+  const w = wordOk(state.word) ? state.word : null;
+  const r = await api('/api/start', w ? {text: w, confirm: $('confirm').checked} : {shape: state.selected, confirm: $('confirm').checked});
   if (!r.ok) { notice('bad', '<b>Could not start.</b> ' + esc(r.error || '')); return; }
   $('confirm').checked = false; $('log').textContent = ''; logNext = 0; $('bar').style.width = '0';
   state.running = true; render(); refresh();

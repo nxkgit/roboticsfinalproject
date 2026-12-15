@@ -28,6 +28,8 @@ from urllib.parse import urlparse, parse_qs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..'))
+sys.path.insert(0, os.path.join(REPO, 'src'))
+import letters  # noqa: E402
 SHAPES = [{'id': 'square', 'label': 'Square'}, {'id': 'triangle', 'label': 'Triangle'},
           {'id': 'smiley', 'label': 'Smiley face'}, {'id': 'star', 'label': 'Star'}]
 ALLOWED = {s['id'] for s in SHAPES}
@@ -175,13 +177,22 @@ class Job(object):
                                      bufsize=0, start_new_session=True)
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
 
-    def start(self, shape):
+    def start(self, shape, text=None):
+        """Run a shape from SHAPES, or (text given) a word of 1-10 letters A-Z."""
         with self.lock:
             if self.running():
                 return False, 'something is already running'
+            script = [sys.executable, '-u', os.path.join(REPO, 'src', 'dot_shape.py')]
+            if text is not None:
+                try:
+                    word = letters.clean_word(text)
+                except ValueError as e:
+                    return False, str(e)
+                self._spawn('shape', script + ['--text', word, '--yes'], 'word ' + word)
+                return True, ''
             if shape not in ALLOWED:
                 return False, 'unknown shape'
-            self._spawn('shape', [sys.executable, '-u', os.path.join(REPO, 'src', 'dot_shape.py'), shape, '--yes'], shape)
+            self._spawn('shape', script + [shape, '--yes'], shape)
             return True, ''
 
     def start_setup(self):
@@ -345,9 +356,10 @@ class Probe(object):
             p.kill()
 
     @staticmethod
-    def plan(shape):
+    def plan(shape, text=None):
         try:
-            r = subprocess.run([sys.executable, '-I', os.path.join(REPO, 'src', 'dot_shape.py'), shape, '--dry-run'],
+            what = ['--text', text] if text is not None else [shape]
+            r = subprocess.run([sys.executable, '-I', os.path.join(REPO, 'src', 'dot_shape.py')] + what + ['--dry-run'],
                                capture_output=True, text=True, timeout=15, cwd=REPO)
             return parse_plan(r.stdout)
         except (OSError, subprocess.TimeoutExpired):
@@ -415,7 +427,16 @@ class Handler(BaseHTTPRequestHandler):
             since = int(parse_qs(u.query).get('since', ['0'])[0] or 0)
             self._send(200, JOB.snapshot(since))
         elif u.path == '/api/plan':
-            shape = parse_qs(u.query).get('shape', [''])[0]
+            q = parse_qs(u.query)
+            if 'text' in q:
+                try:
+                    word = letters.clean_word(q['text'][0])
+                except ValueError as e:
+                    self._send(400, {'error': str(e)})
+                    return
+                self._send(200, PROBE.cached('plan-text-' + word, 3600.0, lambda: PROBE.plan(None, word)))
+                return
+            shape = q.get('shape', [''])[0]
             if shape not in ALLOWED:
                 self._send(404, {'error': 'unknown shape'})
             else:
@@ -444,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             PROBE.cancel_check()
             with ARM_LOCK:
-                ok, msg = JOB.start(str(body.get('shape', '')))
+                ok, msg = JOB.start(str(body.get('shape', '')), body.get('text') if isinstance(body.get('text'), str) else None)
             self._send(200 if ok else 409, {'ok': ok, 'error': msg})
         elif self.path == '/api/setup/start':
             if body.get('confirm') is not True:

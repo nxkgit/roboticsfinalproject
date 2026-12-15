@@ -77,6 +77,16 @@ class TestJobRules(unittest.TestCase):
         self.assertEqual(ui.ALLOWED, {'square', 'triangle', 'smiley', 'star'})
 
 
+class TestWordJobs(unittest.TestCase):
+    def test_bad_words_never_start_a_process(self):
+        for bad in ('', 'AB1', 'ABCDEFGHIJK', '--help', 'A; rm -rf /'):
+            ok, msg = ui.Job().start('', bad)
+            self.assertFalse(ok, bad)
+
+    def test_word_is_validated_and_uppercased(self):
+        self.assertEqual(ui.letters.clean_word('hi'), 'HI')
+
+
 class TestSetupPrompts(unittest.TestCase):
     def test_real_prompts_are_recognised(self):
         cases = [('Type YES to continue: ', 'confirm'),

@@ -17,6 +17,8 @@ jobs:
         run: cd arm && python3 -m unittest -v test_marker_geometry
       - name: dot_plan
         run: python3 src/test_dot_plan.py
+      - name: letters (word drawing)
+        run: python3 src/test_letters.py
       - name: dot_shape (cli, dry run)
         run: python3 src/test_dot_shape.py
       - name: ui (server, prompts match the setup script)
